@@ -1,0 +1,13 @@
+tests/test_claude_tasks.py:generic-api-key:11
+tests/test_canvas.py:generic-api-key:15
+tests/test_audit_1020.py:generic-api-key:340
+tests/test_audit_1020.py:generic-api-key:445
+tests/test_peer_tasks.py:generic-api-key:131
+tests/test_task_details.py:generic-api-key:14
+tests/test_theme.py:generic-api-key:14
+tests/test_safety.py:generic-api-key:15
+tests/test_safety.py:jwt:66
+tests/test_study.py:generic-api-key:16
+app/vector_pod.py:generic-api-key:144
+app/corner_browse.py:generic-api-key:381
+static/vendor/xterm/xterm.js:generic-api-key:1
