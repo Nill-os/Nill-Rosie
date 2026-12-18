@@ -19,6 +19,6 @@ pillow
 grpcio>=1.85.1
 protobuf>=7.36.2
 tzdata; sys_platform == "win32"
-scrapling[fetchers]>=0.5.1
+scrapling[fetchers]>=0.5.3
 fsrs
 psutil; sys_platform == "win32"
