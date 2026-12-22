@@ -481,7 +481,7 @@ VIEWS.home = async () => {
     h('div', { style: 'font-size:calc(18px*var(--ts,1));color:#fff;margin-bottom:4px' }, d.date.pretty),
     h('div', { class: 'muted', style: 'margin-bottom:12px' }, `Day ${d.date.day_of_year} · Week ${d.date.week} · ${d.date.time}`),
     h('form', { class: 'form', onsubmit: (e) => { e.preventDefault(); const v = ask.value.trim(); if (!v) return; newChat(); send(v); } }, ask, btn('Ask', 'pur', null, 'submit')),
-    h('div', { class: 'form', style: 'margin-top:10px' },
+    h('div', { class: 'home-actions' },
       btn('☀ Start my day', '', () => { newChat(); runCmd('start'); }), btn('🔄 Sync notes', 'dim', () => runRoutine('sync', 'Sync')),
       btn('🌙 Wrap up', 'dim', () => runRoutine('wrap-up', 'Wrap up')), btn('🗣 Talk', 'ok', () => { newChat(); toggleTalk(); })));
   const briefCard = h('div', { class: 'card wide' }, h('h3', {}, "Today's brief", h('a', { href: '#/brief' }, 'All briefs →')),
@@ -1375,7 +1375,8 @@ VIEWS.settings = async (arg) => {
 };
 
 const BIG = [['What now?', () => whatnow()], ['Running late', () => send("I'm running late. Ask me how many minutes behind I am, then fix my afternoon.")], ['Add task', () => addTask()]];
-$('#btns').replaceChildren(...BIG.map(([l, f]) => h('button', { type: 'button', onclick: f }, l)));
+const talkChip = h('button', { type: 'button', id: 'talk', onclick: () => toggleTalk() }, '🗣 Talk');
+$('#btns').replaceChildren(...BIG.map(([l, f]) => h('button', { type: 'button', onclick: f }, l)), talkChip);
 const GREETING = "What can I help with?";
 function add(txt, cls) { const d = document.createElement('div'); d.className = 'm ' + cls; if (cls.includes('bot')) d.innerHTML = fmt(String(txt)); else d.textContent = txt; log.appendChild(d); log.scrollTop = log.scrollHeight; return d; }
 function setChatHeader() { setHeader(chatTitle + (chatSpace ? '  [' + chatSpace + ']' : ''), [...(a0Usable(a0Chat) ? [btn('Agent Zero', 'sm pur', () => { store.set('a0_classic', false); go('#/chat'); })] : []), ...chatId ? [btn('✎', 'sm dim', async () => { const v = prompt('Rename chat:', chatTitle); if (!v) return; await patch('/api/chats/' + chatId, { title: v }); chatTitle = v; setChatHeader(); refreshSide(); }),
@@ -1575,7 +1576,7 @@ const octo = (() => {
   return o;
 })();
 
-const talkBtn = $('#talk');
+const talkBtn = talkChip;
 let talking = false, tstream, tctx, analyser, player = new Audio(), curRec = null, curIv = null, pendingConf = null, wake = null, skipSpeech = false;
 const setTalk = (txt, cls) => { talkBtn.textContent = txt; talkBtn.className = cls || ''; octo.set(!talking && !cls ? 'idle' : cls === 'on' ? 'listening' : /Thinking/.test(txt) ? 'thinking' : cls === 'speak' ? 'speaking' : 'idle'); };
 function rms() { const b = new Float32Array(analyser.fftSize); analyser.getFloatTimeDomainData(b); let s = 0; for (const x of b) s += x * x; return Math.sqrt(s / b.length); }
