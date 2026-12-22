@@ -57,6 +57,7 @@ const mdNode = (t) => h('div', { class: 'md', html: fmt(t) });
 function todayISO() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 function toast(msg, bad) { const d = h('div', { class: bad ? 'bad' : '' }, msg); $('#toast').append(d); setTimeout(() => d.remove(), 3600); }
 const btn = (label, cls, fn, type) => h('button', { class: 'btn ' + (cls || ''), type: type || 'button', onclick: fn }, label);
+const confirm2 = (msg) => modal('Confirm', msg, { ok: 'Yes', cancel: 'Cancel' });
 function modal(title, body, { ok = 'Close', cancel = null } = {}) {
   return new Promise((res) => {
     const bg = h('div', { class: 'modalbg' });
@@ -213,11 +214,11 @@ function menuBox(again) {
     const name = h('input', { type: 'text', class: 'mg-title', value: g.label, maxlength: '30', placeholder: isLast ? 'No name' : 'Group name', 'aria-label': 'Group ' + (gi + 1) + ' name',
       oninput: (e) => { g.label = e.target.value; changed(); }, onchange: () => draw() });
     const gb = (txt, tip, fk, off, fn) => h('button', { type: 'button', class: 'btn dim sm', title: tip, 'aria-label': tip + ' ' + label(g), 'aria-disabled': off ? 'true' : null, 'data-f': fk, onclick: () => { if (!off) fn(); } }, txt);
-    const remove = () => {
+    const remove = async () => {
       if (groups.length < 2) return;
       const to = gi > 0 ? gi - 1 : 1;
-      if (g.pages.length && !confirm('Remove the group "' + label(g) + '"? Its ' + g.pages.length + ' page' + (g.pages.length > 1 ? 's' : '') + ' move to "' + label(groups[to]) + '".')) return;
-      if (!g.pages.length && !confirm('Remove the empty group "' + label(g) + '"?')) return;
+      if (g.pages.length && !await confirm2('Remove the group "' + label(g) + '"? Its ' + g.pages.length + ' page' + (g.pages.length > 1 ? 's' : '') + ' move to "' + label(groups[to]) + '".')) return;
+      if (!g.pages.length && !await confirm2('Remove the empty group "' + label(g) + '"?')) return;
       const next = groups.map((x, j) => (j === to ? { label: x.label, pages: gi > 0 ? [...x.pages, ...g.pages] : [...g.pages, ...x.pages] } : x)).filter((x, j) => j !== gi);
       edit(next);
     };
@@ -233,7 +234,7 @@ function menuBox(again) {
   function draw() {
     list.replaceChildren(...groups.map(cardOf), h('div', { class: 'mg-foot' },
       btn('Add group', 'sm', () => { const at = groups.length && groups[groups.length - 1].pages.includes('settings') ? groups.length - 1 : groups.length; const next = [...groups]; next.splice(at, 0, { label: 'New group', pages: [] }); edit(next); }),
-      btn('Reset to default', 'dim sm', () => { if (!confirm('Put the menu back in its built-in order?')) return; clearTimeout(timer); groups = menuGroups(NAV, []); draw(); push([]); }), status));
+      btn('Reset to default', 'dim sm', async () => { if (!await confirm2('Put the menu back in its built-in order?')) return; clearTimeout(timer); groups = menuGroups(NAV, []); draw(); push([]); }), status));
   }
   draw();
   const tabKids = Object.values(TABS).flat().filter(([k]) => !NAV.some((n) => n[0] === k) && !pagesOff.includes(k));
@@ -290,8 +291,8 @@ function renderNav(active) {
     k === 'study' && studyDue ? h('span', { class: 'cnt', style: 'background:var(--acc);color:#000', title: 'Flash cards due' }, studyDue) : null)));
 }
 function go(hash) { if (location.hash === hash) route(); else location.hash = hash; }
-window.addEventListener('hashchange', () => {
-  if (dirty && !confirm('Discard unsaved changes?')) { history.replaceState(null, '', prevHash || '#/home'); return; }
+window.addEventListener('hashchange', async () => {
+  if (dirty && !await confirm2('Discard unsaved changes?')) { history.replaceState(null, '', prevHash || '#/home'); return; }
   dirty = false; prevHash = location.hash; route();
 });
 window.addEventListener('beforeunload', (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
@@ -357,7 +358,7 @@ function chatMenu(c, anchor) {
     { label: '✎ Rename', fn: async () => { const v = prompt('Rename chat:', c.title); if (!v) return; await patch('/api/chats/' + c.id, { title: v }); if (c.id === chatId) { chatTitle = v; setChatHeader(); } refreshSide(); } },
     { label: '→ Move to space…', fn: () => popMenu(anchor, [...(sideData.spaces || []).map((s) => ({ label: s, fn: async () => { await patch('/api/chats/' + c.id, { space: s }); if (c.id === chatId) { chatSpace = s; setChatHeader(); } refreshSide(); } })),
       { label: 'Inbox (no space)', fn: async () => { await patch('/api/chats/' + c.id, { clear_space: true }); if (c.id === chatId) { chatSpace = null; setChatHeader(); } refreshSide(); } }]) },
-    { label: '🗑 Delete', bad: true, fn: async () => { if (!confirm('Delete this chat for good?')) return; await del('/api/chats/' + c.id); if (c.id === chatId) newChat(); refreshSide(); } },
+    { label: '🗑 Delete', bad: true, fn: async () => { if (!await confirm2('Delete this chat for good?')) return; await del('/api/chats/' + c.id); if (c.id === chatId) newChat(); refreshSide(); } },
   ]);
 }
 
@@ -430,7 +431,7 @@ function taskRow(tk, onChange) {
     h('button', { class: 'chip' + (late ? ' bad' : ''), title: 'Change due date', onclick: async () => {
       const v = prompt('Move to (today, tomorrow, friday, or 2026-10-09):', tk.due); if (!v) return;
       try { await post(`/api/tasks/${tk.id}/move`, { due: v }); onChange(); } catch (e) { toast(e.message, 1); } } }, tk.due === todayISO() ? 'today' : tk.due),
-    h('button', { class: 'x', 'aria-label': 'Delete task', onclick: async () => { if (!confirm('Delete this task?')) return; await del(`/api/tasks/${tk.id}`); onChange(); } }, '✕'));
+    h('button', { class: 'x', 'aria-label': 'Delete task', onclick: async () => { if (!await confirm2('Delete this task?')) return; await del(`/api/tasks/${tk.id}`); onChange(); } }, '✕'));
 }
 async function taskDetails(tk, onChange) {
   let d;
@@ -565,7 +566,7 @@ function peerCard(pt, again) {
   if (!pt || (!pt.pcs.length && !pt.runs.length)) return null;
   const ST = { queued: 'waiting', running: 'working…', done: 'done', failed: 'not finished' };
   const trust = async (pc, on) => {
-    if (on && !confirm(`Let ${pc}'s Claude start tasks on this PC without asking you each time? They still run under this PC's own Claude permission settings. You can turn this off here any time.`)) return;
+    if (on && !await confirm2(`Let ${pc}'s Claude start tasks on this PC without asking you each time? They still run under this PC's own Claude permission settings. You can turn this off here any time.`)) return;
     try { const r = await post('/api/peer_tasks/trust', { pc, on }); if (r.error) throw new Error(r.error); toast(on ? `Tasks from ${pc} now run without asking` : `Tasks from ${pc} wait for your OK again`); again(); } catch (e) { toast(e.message, 1); }
   };
   const open = async (r) => { try { const o = await J('/api/peer_tasks/' + encodeURIComponent(r.id)); const box = $('#pt-' + r.id); if (box) box.replaceChildren(h('pre', { style: 'white-space:pre-wrap;max-height:320px;overflow:auto;margin:6px 0 0' }, o.output || 'No result saved.')); } catch (e) { toast(e.message, 1); } };
@@ -645,7 +646,7 @@ VIEWS.mail = async () => {
   const sec = (t, list, cls) => list.length ? h('div', { style: 'margin-top:16px' }, h('div', { class: 'dayhead ' + (cls || '') }, `${t} · ${list.length}`), h('div', { class: 'list' }, list.map((m) => mailRow(m, again)))) : null;
   show(h('div', { class: 'pagehead' }, h('h2', {}, 'Mail'), h('span', { class: 'muted' }, d.last_check ? 'checked ' + ago(d.last_check) : 'not checked yet'), h('div', { class: 'sp' }), btn('Check now', '', check)),
     h('div', { class: 'card' }, d.accounts.map((a) => h('div', { class: 'item' }, h('span', { class: 'tx' }, a.email), h('span', { class: 'chip ok' }, 'read-only'),
-      h('button', { class: 'x', title: 'Disconnect', 'aria-label': 'Disconnect', onclick: async () => { if (!confirm('Disconnect ' + a.email + '? (It can be reconnected any time.)')) return; await del('/api/mail/accounts/' + a.name); again(); } }, '✕')))),
+      h('button', { class: 'x', title: 'Disconnect', 'aria-label': 'Disconnect', onclick: async () => { if (!await confirm2('Disconnect ' + a.email + '? (It can be reconnected any time.)')) return; await del('/api/mail/accounts/' + a.name); again(); } }, '✕')))),
     d.items.length ? null : h('div', { class: 'empty', style: 'margin-top:16px' }, 'Nothing triaged yet. Press Check now.'),
     d.todos.length ? h('div', { style: 'margin-top:16px' }, h('div', { class: 'dayhead' }, `Action items from email · ${d.todos.length}`), h('div', { class: 'list' }, d.todos.map((t) => mailTodoRow(t, again)))) : null,
     d.organize ? organizeCard(again) : null,
@@ -766,7 +767,7 @@ async function projectDetail(pid) {
           h('div', { class: 'form' }, agentSel, agentTask, btn('Launch', 'ok', async () => { try { const r = await post('/api/terminals', { kind: 'agent', agent: agentSel.value, folder: p.folder, task: agentTask.value }); go('#/terminal/' + r.name); } catch (e) { toast(e.message, 1); } }))) : null,
         p.sessions.length ? h('div', { style: 'margin-top:10px' }, h('div', { class: 'muted' }, 'RUNNING HERE'), p.sessions.map((s) => h('div', {}, h('a', { href: '#/terminal/' + s.name, style: 'color:var(--acc)' }, s.name), ' ', h('span', { class: 'muted' }, s.agent || 'shell')))) : null),
       h('div', { class: 'card' }, h('h3', {}, 'Notes'), p.notes_path ? h('div', {}, h('a', { href: '#/notes/' + encodeURIComponent(p.notes_path), style: 'color:var(--acc)' }, 'Open the project notes file →'), h('div', { class: 'muted', style: 'font-size:calc(12px*var(--ts,1));margin-top:6px' }, 'Plain text in your vault. The assistant can read and add to it.')) : h('div', { class: 'empty' }, 'No notes file yet.'),
-        h('div', { style: 'margin-top:14px' }, btn('Delete project', 'sm bad', async () => { if (!confirm('Delete "' + p.name + '"? Its tasks stay in your task list; the notes file and folder are not touched.')) return; await del('/api/projects/' + pid); go('#/projects'); })))));
+        h('div', { style: 'margin-top:14px' }, btn('Delete project', 'sm bad', async () => { if (!await confirm2('Delete "' + p.name + '"? Its tasks stay in your task list; the notes file and folder are not touched.')) return; await del('/api/projects/' + pid); go('#/projects'); })))));
 }
 
 let xtermReady = null, term = null, termWs = null, termFit = null, termRO = null;
@@ -790,7 +791,7 @@ async function openTerminal(name, pane) {
     h('div', { class: 'bar2 form', style: 'margin-bottom:8px' }, btn('← Sessions', 'sm dim', () => go('#/terminal')), h('b', { style: 'color:var(--acc)' }, name), status,
       h('div', { class: 'sp', style: 'flex:1' }),
       btn('Summarize', 'sm', async () => { toast('Summarizing…'); try { const r = await post(`/api/terminals/${name}/summary`); modal('Summary of ' + name, r.summary); } catch (e) { toast(e.message, 1); } }),
-      btn('Stop', 'sm bad', async () => { if (!confirm('Stop this session and anything running in it?')) return; await del('/api/terminals/' + name); go('#/terminal'); })),
+      btn('Stop', 'sm bad', async () => { if (!await confirm2('Stop this session and anything running in it?')) return; await del('/api/terminals/' + name); go('#/terminal'); })),
     host,
     h('div', { class: 'quick' }, QUICK.map(([l, seq]) => h('button', { class: 'btn sm dim', type: 'button', onmousedown: (e) => e.preventDefault(), onclick: () => send(seq) }, l)),
       h('button', { class: 'btn sm dim', type: 'button', onclick: async () => { try { send(await navigator.clipboard.readText()); } catch (e) { toast('Allow clipboard access to paste.', 1); } } }, 'Paste')),
@@ -827,7 +828,7 @@ VIEWS.terminal = async (arg) => {
   sync();
   const list = h('div', { class: 'list' }, d.sessions.length ? d.sessions.map((s) => h('div', { class: 'item', style: 'cursor:pointer' + (s.name === arg ? ';border-color:var(--acc)' : ''), onclick: () => go('#/terminal/' + s.name) },
     h('div', { class: 'tx' }, h('div', {}, h('b', {}, s.name), ' ', s.kind === 'agent' ? h('span', { class: 'chip', style: 'color:var(--pur);border-color:var(--pur)' }, s.agent) : null), h('div', { class: 'muted', style: 'font-size:calc(12px*var(--ts,1))' }, s.folder.replace(/^\/home\/[^/]+/, '~') + ' · ' + (s.idle ? 'idle' : 'running ' + s.running))),
-    h('button', { class: 'x', 'aria-label': 'Stop ' + s.name, onclick: async (e) => { e.stopPropagation(); if (!confirm('Stop ' + s.name + '?')) return; await del('/api/terminals/' + s.name); if (s.name === arg) go('#/terminal'); else again(); } }, '✕'))) : h('div', { class: 'empty' }, 'No sessions yet.'));
+    h('button', { class: 'x', 'aria-label': 'Stop ' + s.name, onclick: async (e) => { e.stopPropagation(); if (!await confirm2('Stop ' + s.name + '?')) return; await del('/api/terminals/' + s.name); if (s.name === arg) go('#/terminal'); else again(); } }, '✕'))) : h('div', { class: 'empty' }, 'No sessions yet.'));
   const pane = h('div', { class: 'tpane' }, arg ? null : h('div', { class: 'card' }, h('div', { class: 'empty' }, 'Start a session on the left, or open one. Sessions keep running when you leave this page, and I can start agents for you too ("launch claude in my android project to fix …").')));
   show(h('div', { class: 'termpage' + (arg ? ' open' : '') }, h('div', { class: 'tl' }, newForm, h('div', { style: 'margin-top:14px' }, h('div', { class: 'dayhead' }, 'Sessions · ' + d.sessions.length), list)), pane));
   if (arg) { if (!d.sessions.some((s) => s.name === arg)) { pane.replaceChildren(h('div', { class: 'err' }, 'That session has ended.')); return; } await openTerminal(arg, pane); }
@@ -924,7 +925,7 @@ VIEWS.lifequest = async () => {
       d.wins.length ? h('div', { class: 'list' }, d.wins.slice(0, 10).map((w) => h('div', { class: 'item' },
         h('div', { class: 'tx' }, w.note, h('div', { class: 'muted lq-sub' }, w.day + ' · ' + w.stats.map((x) => sname(x.stat)).join(', ') + (w.source === 'chat' ? ' · via chat' : ''))),
         h('span', { class: 'lq-xp' }, '+' + w.xp),
-        h('button', { class: 'x', 'aria-label': 'Remove this entry', title: 'Remove a mistake', onclick: async () => { if (!confirm('Remove this entry and its XP?')) return; await act(() => del('/api/lifequest/log/' + w.win), 'Removed'); } }, '✕')))) : h('div', { class: 'empty' }, 'Nothing logged yet. Your first win is one tick away.'));
+        h('button', { class: 'x', 'aria-label': 'Remove this entry', title: 'Remove a mistake', onclick: async () => { if (!await confirm2('Remove this entry and its XP?')) return; await act(() => del('/api/lifequest/log/' + w.win), 'Removed'); } }, '✕')))) : h('div', { class: 'empty' }, 'Nothing logged yet. Your first win is one tick away.'));
     const rv = d.review, saved = rv.saved || {};
     const fld = (label, v) => { const t = h('textarea', { rows: 2, maxlength: 1000, 'aria-label': label, placeholder: label }); t.value = v || ''; return t; };
     const rWins = fld('What went well this week?', saved.wins), rLess = fld('What did you learn?', saved.lessons), rNext = fld('One thing for next week', saved.next);
@@ -1069,7 +1070,7 @@ function modelPicker(md, live, again) {
   const use = async (name) => {
     if (name === md.current) { toast('Rosie already uses ' + name); return; }
     const m = md.models.find((x) => x.name === name) || {};
-    if (!m.fits_gpu && !confirm(name + ' is bigger than the GPU, so part of it runs on the CPU. Rosie will answer much more slowly. Switch anyway?')) return;
+    if (!m.fits_gpu && !await confirm2(name + ' is bigger than the GPU, so part of it runs on the CPU. Rosie will answer much more slowly. Switch anyway?')) return;
     toast('Testing ' + name + '. Loading a model can take a minute…'); sel.disabled = true; note.textContent = 'Testing ' + name + '…';
     try { const r = await post('/api/models', { model: name }); toast(`Rosie now uses ${r.model} (test answer in ${r.seconds} s)`); again(); } catch (e) { toast(e.message, 1); note.textContent = e.message; sel.disabled = false; }
   };
@@ -1110,7 +1111,7 @@ function secBox(sw, again) {
     sw.last_error ? small('Last problem: ' + sw.last_error, ';color:var(--bad)') : null,
     sw.problems.length ? small("Couldn't check: " + sw.problems.join('; ')) : null,
     h('div', { class: 'form', style: 'margin-top:6px' }, btn('Check now', 'sm', () => run('/api/security/run')),
-      sw.server ? sw.patches.map((x) => btn(x.label, 'sm', () => confirm(x.label + ' now? It runs on your home server and can take several minutes.') && run('/api/security/patch', { target: x.target }))) : null),
+      sw.server ? sw.patches.map((x) => btn(x.label, 'sm', async () => await confirm2(x.label + ' now? It runs on your home server and can take several minutes.') && run('/api/security/patch', { target: x.target }))) : null),
     h('div', { class: 'form', style: 'margin-top:8px' }, h('span', { style: 'font-size:calc(12px*var(--ts,1))' }, 'Home server'), ssh, key, btn('Save', 'sm', () => run('/api/security/server', { ssh: ssh.value, key: key.value }))),
     small('Optional: a Debian or Ubuntu server she can reach with an SSH key (no password). On a Proxmox host she also checks every running container. Leave it empty to check only this PC.'),
     small('Every night (3:00 to 6:00, while you\'re away) she checks her own packages, this PC, your home server and the apps she finds there against OSV, GitHub advisories, new CVEs and CISA\'s list of holes being exploited now. ' +
@@ -1171,7 +1172,7 @@ function canvasCard() {
         h('div', { class: 'muted', style: 'font-size:calc(12px*var(--ts,1))' }, c.last_run ? `Last sync ${c.last_run.replace('T', ' ')}: ${c.upcoming} upcoming, ${c.added} added, ${c.updated} updated.` : 'Not synced yet.'),
         c.error ? h('div', { style: 'color:var(--bad)' }, c.error) : null,
         h('div', { class: 'form', style: 'margin-top:10px' }, btn('Sync now', 'sm', async () => { try { await post('/api/canvas/sync'); toast('Synced'); } catch (e) { toast(e.message, 1); } draw(); }),
-          btn('Turn off', 'sm dim', async () => { if (!confirm('Stop syncing Canvas? Events already in your calendar stay.')) return; await post('/api/canvas/url', { url: '' }); draw(); })))
+          btn('Turn off', 'sm dim', async () => { if (!await confirm2('Stop syncing Canvas? Events already in your calendar stay.')) return; await post('/api/canvas/url', { url: '' }); draw(); })))
         : h('form', { class: 'form', onsubmit: (e) => { e.preventDefault(); save.click(); } }, url, save));
   };
   draw();
@@ -1192,7 +1193,7 @@ VIEWS.settings = async (arg) => {
   const nn = h('textarea', { rows: 3, maxlength: 600, placeholder: 'For example: keep answers short and give me one next step at a time.', 'aria-label': 'How you like help' }, s.owner_notes || '');
   const setTarget = async (v) => {
     if (v === s.write_target) return;
-    if (v === 'primary' && !confirm('The assistant will add, move and delete events on your REAL Google Calendar. Deleting, or changing more than 3 events, will still ask you first. Continue?')) return;
+    if (v === 'primary' && !await confirm2('The assistant will add, move and delete events on your REAL Google Calendar. Deleting, or changing more than 3 events, will still ask you first. Continue?')) return;
     try { await post('/api/settings', { write_target: v }); toast('Calendar writes now go to the ' + v.toUpperCase() + ' calendar'); again(); } catch (e) { toast(e.message, 1); }
   };
   const setBrain = async (v) => {
@@ -1260,7 +1261,7 @@ VIEWS.settings = async (arg) => {
           ...autoRow('Hotkey', h('select', { 'aria-label': 'Hotkey', onchange: (e) => autoSet({ dictation_hotkey: e.target.value }) }, [['Control_R', 'Control_R (right Ctrl)'], ['Alt_R', 'Alt_R (right Alt)'], ['Super_R', 'Super_R'], ['Pause', 'Pause'], ['Scroll_Lock', 'Scroll_Lock'], ['Menu', 'Menu'], ['F8', 'F8'], ['F9', 'F9'], ['F10', 'F10'], ['Shift_L+Super_L+keycode:201', 'Copilot / Cortana key (Shift+Win+F23)'], ['Shift_L+Super_L+F23', 'Shift+Win+F23 (named key)']].map(([k, label]) => h('option', { value: k, selected: k === A.dictation_hotkey }, label))), null, 'Hold it to talk. Pick the Copilot/Cortana key if your keyboard has one.'),
           ...autoRow('Clean-up', onOff(A.dictation_cleanup, (v) => autoSet({ dictation_cleanup: v })), null, 'Removes um/uh and repeated words. Never rewrites what you said.')),
         h('div', { class: 'form', style: 'margin-top:10px' }, dc.installed ? btn('Restart (apply changes)', 'sm', async () => { const r = await post('/api/dictation/service', { action: 'restart' }); toast(r.ok ? 'Restarted' : r.output, !r.ok); again(); }) : btn('Install and start', 'ok', async () => { const r = await post('/api/dictation/service', { action: 'install' }); toast(r.ok ? 'Installed. Hold the hotkey in any text box.' : r.output, !r.ok); again(); }),
-          dc.installed ? btn('Remove', 'sm bad', async () => { if (!confirm('Stop and remove dictation?')) return; await post('/api/dictation/service', { action: 'remove' }); again(); }) : null)),
+          dc.installed ? btn('Remove', 'sm bad', async () => { if (!await confirm2('Stop and remove dictation?')) return; await post('/api/dictation/service', { action: 'remove' }); again(); }) : null)),
       h('div', { class: 'card' }, h('h3', {}, 'Talk to the AI anywhere'),
         h('div', { class: 'form', style: 'margin-bottom:8px' }, h('span', { class: 'chip ' + (dc.overlay === 'active' ? 'ok' : 'bad') }, dc.overlay === 'active' ? 'octopus running' : dc.installed ? 'octopus stopped' : 'not installed'),
           dc.ai_status && dc.ai_status.latency ? h('span', { class: 'chip' }, 'last answer: ' + dc.ai_status.latency + 's') : null),
@@ -1362,10 +1363,10 @@ VIEWS.settings = async (arg) => {
       h('div', { class: 'card' }, h('h3', {}, 'Daily brief'), h('div', { class: 'muted', style: 'margin-bottom:10px' }, 'Made automatically at this time (when the PC is awake).'),
         h('form', { class: 'form', onsubmit: async (e) => { e.preventDefault(); try { await post('/api/settings', { brief_time: bt.value }); toast('Saved'); } catch (er) { toast(er.message, 1); } } }, bt, btn('Save', 'pur', null, 'submit'))),
       h('div', { class: 'card' }, h('h3', {}, 'Spaces'), h('div', { class: 'muted', style: 'margin-bottom:10px' }, 'Folders for chats. A space also tells the assistant the topic (Food, Build, Ideas and Life load matching skills).'),
-        h('div', { class: 'list' }, s.spaces.map((x) => h('div', { class: 'item' }, h('span', { class: 'tx' }, x), h('button', { class: 'x', 'aria-label': 'Remove ' + x, onclick: () => { if (s.spaces.length > 1 && confirm('Remove the space "' + x + '"? Its chats move to Inbox view.')) saveSpaces(s.spaces.filter((y) => y !== x)); } }, '✕')))),
+        h('div', { class: 'list' }, s.spaces.map((x) => h('div', { class: 'item' }, h('span', { class: 'tx' }, x), h('button', { class: 'x', 'aria-label': 'Remove ' + x, onclick: async () => { if (s.spaces.length > 1 && await confirm2('Remove the space "' + x + '"? Its chats move to Inbox view.')) saveSpaces(s.spaces.filter((y) => y !== x)); } }, '✕')))),
         h('form', { class: 'form', style: 'margin-top:10px', onsubmit: (e) => { e.preventDefault(); if (sp.value.trim()) saveSpaces([...s.spaces, sp.value]); } }, sp, btn('Add', 'pur', null, 'submit'))),
       h('div', { class: 'card' }, h('h3', {}, 'Security'), h('div', { class: 'muted', style: 'margin-bottom:10px' }, 'Your access code is in ~/assistant/secrets/access_code. Lost a phone? Sign out everywhere; every device must enter the code again.'),
-        btn('Sign out all devices', 'bad', async () => { if (!confirm('Sign out every device, including this one?')) return; await post('/api/signout-all'); location.reload(); })),
+        btn('Sign out all devices', 'bad', async () => { if (!await confirm2('Sign out every device, including this one?')) return; await post('/api/signout-all'); location.reload(); })),
       h('div', { class: 'card' }, h('h3', {}, 'Help'), h('div', {}, 'Start, stop and update steps are in ', h('code', {}, '~/assistant/README.md'), '. Type ', h('code', {}, '/help'), ' in any chat for commands.'))));
   if (window.AndroidBridge) {
     const pcOnly = ['Dictation (hold to talk)', 'Talk to the AI anywhere', 'Android app', 'Meetings and names', 'Connect AI agents to your notes (MCP)'];
@@ -1378,7 +1379,7 @@ $('#btns').replaceChildren(...BIG.map(([l, f]) => h('button', { type: 'button', 
 const GREETING = "What can I help with?";
 function add(txt, cls) { const d = document.createElement('div'); d.className = 'm ' + cls; if (cls.includes('bot')) d.innerHTML = fmt(String(txt)); else d.textContent = txt; log.appendChild(d); log.scrollTop = log.scrollHeight; return d; }
 function setChatHeader() { setHeader(chatTitle + (chatSpace ? '  [' + chatSpace + ']' : ''), [...(a0Usable(a0Chat) ? [btn('Agent Zero', 'sm pur', () => { store.set('a0_classic', false); go('#/chat'); })] : []), ...chatId ? [btn('✎', 'sm dim', async () => { const v = prompt('Rename chat:', chatTitle); if (!v) return; await patch('/api/chats/' + chatId, { title: v }); chatTitle = v; setChatHeader(); refreshSide(); }),
-  btn('🗑', 'sm bad', async () => { if (!confirm('Delete this chat for good?')) return; await del('/api/chats/' + chatId); newChat(); refreshSide(); })] : []]); }
+  btn('🗑', 'sm bad', async () => { if (!await confirm2('Delete this chat for good?')) return; await del('/api/chats/' + chatId); newChat(); refreshSide(); })] : []]); }
 function resetLog() { log.innerHTML = ''; add(GREETING, 'bot'); }
 async function api(p, b) {
   if (['/api/chat', '/api/command', '/api/slash'].includes(p)) { b = { ...b, chat_id: chatId }; if (!chatId && chatSpace) b.space = chatSpace; }
@@ -1663,7 +1664,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) refr
 
 
 async function shutdownAll() {
-  if (!confirm('Shut down everything?\n\nThis stops Agent Zero, Rosie\'s memory graph, push-to-talk, the talking overlay and the AI models, then Rosie herself. Nothing is lost.\n\nTo start it all again, open Rosie from the desktop.')) return;
+  if (!await confirm2('Shut down everything?\n\nThis stops Agent Zero, Rosie\'s memory graph, push-to-talk, the talking overlay and the AI models, then Rosie herself. Nothing is lost.\n\nTo start it all again, open Rosie from the desktop.')) return;
   try {
     const r = await post('/api/power/shutdown', {});
     if (!r.started) throw new Error(r.error || r.note || 'The shutdown did not start.');
@@ -1696,7 +1697,7 @@ VIEWS.servers = async () => {
           const v = prompt('Name for ' + m.ip + ':' + s.port + ' (empty = the found name)', s.label);
           if (v === null) return;
           try { await post('/api/servers/label', { ip: m.ip, port: s.port, label: v }); draw(); } catch (e) { toast(e.message, 1); } } }, '✎'))) : h('div', { class: 'muted' }, 'Nothing to open here.'),
-      m.manual ? h('div', { style: 'margin-top:6px' }, btn('Remove', 'sm dim', async () => { if (!confirm('Remove ' + m.name + '?')) return; try { await del('/api/servers/' + m.id); draw(); } catch (e) { toast(e.message, 1); } })) : null);
+      m.manual ? h('div', { style: 'margin-top:6px' }, btn('Remove', 'sm dim', async () => { if (!await confirm2('Remove ' + m.name + '?')) return; try { await del('/api/servers/' + m.id); draw(); } catch (e) { toast(e.message, 1); } })) : null);
     const nm = h('input', { placeholder: 'Name, like Router', 'aria-label': 'Name' });
     const ad = h('input', { placeholder: '192.168.1.1', 'aria-label': 'Address' });
     const pt = h('input', { type: 'number', min: 1, max: 65535, placeholder: 'Port', 'aria-label': 'Port', style: 'max-width:110px' });
@@ -1735,7 +1736,7 @@ VIEWS.chats = async () => {
         h('div', { style: 'flex:1;min-width:0;cursor:pointer', role: 'link', tabindex: '0', onclick: () => go('#/chat/' + c.id), onkeydown: (e) => { if (e.key === 'Enter') go('#/chat/' + c.id); } },
           h('div', {}, c.title || 'New chat', c.space ? h('span', { class: 'muted' }, '  [' + c.space + ']') : ''),
           h('div', { class: 'muted', style: 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis' }, `${c.count} message${c.count === 1 ? '' : 's'} · ${c.updated.slice(11, 16)}` + (c.last ? ' · ' + c.last : ''))),
-        btn('🗑', 'sm bad', async () => { if (!confirm('Delete this chat for good?')) return; await del('/api/chats/' + c.id); refreshSide(); keepScroll(draw); })));
+        btn('🗑', 'sm bad', async () => { if (!await confirm2('Delete this chat for good?')) return; await del('/api/chats/' + c.id); refreshSide(); keepScroll(draw); })));
       return out;
     }) : [h('div', { class: 'muted', style: 'margin-top:12px' }, q || space ? 'No chat matches.' : 'No chats yet.')]));
   };
@@ -1942,7 +1943,7 @@ VIEWS.agentzero = async () => {
   clearInterval(a0Timer);
   setHeader('Agent Zero', []);
   const act = async (what, label, sure) => {
-    if (sure && !confirm(sure)) return;
+    if (sure && !await confirm2(sure)) return;
     toast(label + '…');
     try { const r = await post('/api/a0/' + what, {}); if (!r.ok) throw new Error(r.error || 'It did not work.'); toast(label + ': done'); } catch (e) { toast(e.message, 1); }
     draw();
@@ -2011,7 +2012,7 @@ VIEWS.agentzero = async () => {
       draw();
     };
     const endClaim = async (thing) => {
-      if (!confirm(`End the claim on ${thing}? The agent holding it may still be working on it.`)) return;
+      if (!await confirm2(`End the claim on ${thing}? The agent holding it may still be working on it.`)) return;
       try { await post('/api/board/release', { thing }); toast('Claim ended'); } catch (e) { toast(e.message, 1); }
       draw();
     };
