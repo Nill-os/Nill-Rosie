@@ -50,6 +50,7 @@ public class MainActivity extends Activity {
     PermissionRequest pendingMic;
     String pendingJs;
     SharedPreferences prefs;
+    int insetTop, insetBottom;
 
     String baseUrl() { return prefs.getString("url", DEFAULT_URL); }
 
@@ -60,6 +61,12 @@ public class MainActivity extends Activity {
 
         Window w = getWindow();
         w.setDecorFitsSystemWindows(false);
+
+        FrameLayout root = new FrameLayout(this);
+        web = new WebView(this);
+        root.addView(web, new FrameLayout.LayoutParams(-1, -1));
+        setContentView(root);
+
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController ic = w.getInsetsController();
             if (ic != null) {
@@ -68,10 +75,10 @@ public class MainActivity extends Activity {
             }
         }
 
-        FrameLayout root = new FrameLayout(this);
-        web = new WebView(this);
-        root.addView(web, new FrameLayout.LayoutParams(-1, -1));
-        setContentView(root);
+        int sbId = getResources().getIdentifier("status_bar_height", "dimen", "android");
+        if (sbId > 0) insetTop = getResources().getDimensionPixelSize(sbId);
+        int nbId = getResources().getIdentifier("navigation_bar_height", "dimen", "android");
+        if (nbId > 0) insetBottom = getResources().getDimensionPixelSize(nbId);
 
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -91,7 +98,12 @@ public class MainActivity extends Activity {
                 return true;
             }
             @Override public void onPageFinished(WebView v, String url) {
-                CookieManager.getInstance().flush();  // board #685 why-flush-login-cookies
+                CookieManager.getInstance().flush();
+                float density = getResources().getDisplayMetrics().density;
+                int topDp = Math.round(insetTop / density);
+                int botDp = Math.round(insetBottom / density);
+                v.evaluateJavascript("document.documentElement.style.setProperty('--sat','" + topDp + "px');" +
+                    "document.documentElement.style.setProperty('--sab','" + botDp + "px');", null);
                 if (pendingJs != null && sameHost(Uri.parse(url))) { String js = pendingJs; pendingJs = null; v.evaluateJavascript(js, null); }
             }
             @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {

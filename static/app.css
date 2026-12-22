@@ -426,7 +426,7 @@ html[data-theme="aurora"] .chat{border-left:0;border-radius:10px}
 html[data-theme="aurora"] .chat.on{background:rgba(255,255,255,.1)}
 html[data-theme="aurora"] .chat.on .t{color:var(--fg);font-weight:600}
 html[data-theme="aurora"] #side .foot{font-size:var(--t0);letter-spacing:normal}
-html[data-theme="aurora"] #top{border-bottom:1px solid var(--line);padding:10px 16px}
+html[data-theme="aurora"] #top{border-bottom:1px solid var(--line);padding:calc(10px + var(--sat,0px)) 16px 10px}
 html[data-theme="aurora"] #ttl{color:var(--fg);font-size:var(--t2);font-weight:600;letter-spacing:-.01em!important}
 html[data-theme="aurora"] #ttl::before,html[data-theme="aurora"] #ttl::after{content:none;animation:none}
 html[data-theme="aurora"] .card{background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:14px;box-shadow:none;padding:16px}
@@ -531,7 +531,7 @@ html[data-theme="aurora"] .pp-wrap,html[data-theme="aurora"] .gstage{border-radi
 .askcard .b button{flex:1 1 120px;min-height:40px;border:2px solid var(--acc);background:var(--bg);color:var(--acc);border-radius:6px;font-weight:700;cursor:pointer}
 .askcard .b button:hover{background:var(--acc);color:#000}
 @media(max-width:599px){
- #bar,html[data-theme="aurora"] #bar{border-radius:18px;padding:6px;margin:8px 12px calc(12px + env(safe-area-inset-bottom,0px))}
+ #bar,html[data-theme="aurora"] #bar{border-radius:18px;padding:6px;margin:8px 12px calc(12px + var(--sab, env(safe-area-inset-bottom,0px)))}
  #log{padding:12px 10px}
  .m{padding:10px 12px 10px 40px;min-height:38px;font-size:calc(14px*var(--ts,1));line-height:1.55}
  .m::before{width:24px;height:24px;left:6px;top:10px;font-size:calc(11px*var(--ts,1))}
@@ -539,7 +539,7 @@ html[data-theme="aurora"] .pp-wrap,html[data-theme="aurora"] .gstage{border-radi
  #btns{padding:4px 10px 0;gap:6px;flex-wrap:wrap}
  #btns button,#talk{font-size:calc(13px*var(--ts,1));padding:6px 14px;min-height:44px}
  .chat .mn{opacity:.5}
- #top{padding:calc(8px + env(safe-area-inset-top,0px)) 12px 8px}
+ #top,html[data-theme="aurora"] #top{padding:calc(8px + var(--sat, env(safe-area-inset-top,0px))) 12px 8px}
  #ttl{font-size:calc(16px*var(--ts,1))}
  #chatview>*{max-width:100%}
  .card{padding:14px;border-radius:12px}
@@ -553,9 +553,9 @@ html[data-theme="aurora"] .pp-wrap,html[data-theme="aurora"] .gstage{border-radi
  .tabs button{min-height:40px;padding:0 14px}
  .grid{gap:12px}
  .card{backdrop-filter:blur(8px) saturate(140%);-webkit-backdrop-filter:blur(8px) saturate(140%)}
- #side{padding-top:env(safe-area-inset-top,0px)}
- .pz-pick{padding-bottom:calc(8px + env(safe-area-inset-bottom,0px))}
- #foot{padding-bottom:env(safe-area-inset-bottom,0px)}
+ #side{padding-top:var(--sat, env(safe-area-inset-top,0px))}
+ .pz-pick{padding-bottom:calc(8px + var(--sab, env(safe-area-inset-bottom,0px)))}
+ #foot{padding-bottom:var(--sab, env(safe-area-inset-bottom,0px))}
 }
 .pz-page{padding-bottom:90px}
 .pz-status{margin:10px 0;min-height:1.4em}
