@@ -13,6 +13,6 @@ def test_the_address_is_written_once():
 def test_modules_use_the_shared_address():
     import agent, corner_browse, models, paper
     assert models.OLLAMA == ollama_url.BASE
-    assert agent.OLLAMA == ollama_url.BASE + "/api/chat"
-    assert paper.OLLAMA == ollama_url.BASE + "/api/chat"
+    assert agent.OLLAMA == ollama_url.ROUTER + "/api/chat"
+    assert paper.OLLAMA == ollama_url.ROUTER + "/api/chat"
     assert corner_browse.OLLAMA_SHOW == ollama_url.BASE + "/api/show"
