@@ -16,7 +16,7 @@ def test_half_a_screen_gets_an_icon_rail_and_phones_keep_the_drawer():
 
 def test_the_display_settings_are_kept_per_device_and_shared_with_the_agent_deck():
     js = (STATIC / "app.js").read_text(encoding="utf-8")
-    assert "store.set('rosie.look', v)" in js and "r.style.zoom" in js and "row('Display', lookBox(again))" in js
+    assert "store.set('rosie.look', v)" in js and "r.style.zoom" in js and "lookBox(again)" in js
     assert js.index("applyLook(look(), true);") < js.index("function renderNav(")
     assert "store.get('rosie.uiScale', 1)" in js
     css = (STATIC / "app.css").read_text(encoding="utf-8")

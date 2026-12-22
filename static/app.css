@@ -285,6 +285,7 @@ body::before{opacity:min(1,var(--glow,1));filter:brightness(max(1,var(--glow,1))
 
 @media(min-width:1200px){
  :root{--side:280px}
+ #view>.page{max-width:none;padding:0 24px}
  #chatview>*{max-width:800px}
  .m{padding:14px 20px 14px 52px}
  .m::before{left:12px}
@@ -292,11 +293,16 @@ body::before{opacity:min(1,var(--glow,1));filter:brightness(max(1,var(--glow,1))
  #bar textarea{font-size:calc(15px*var(--ts,1))}
  .card{padding:20px}
  #btns button{padding:7px 18px}
+ .grid{grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px}
+ .kv{grid-template-columns:160px minmax(0,1fr)}
+ .home-actions{grid-template-columns:repeat(4,1fr)}
 }
 
 @media(min-width:1600px){
  :root{--side:300px}
+ #view>.page{padding:0 40px}
  #chatview>*{max-width:860px}
+ .grid{grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:20px}
 }
 
 .gpick{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
