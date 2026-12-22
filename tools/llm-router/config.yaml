@@ -1,3 +1,5 @@
+# Template: copy to ~/tools/llm-router/config.yaml and fill in your backends.
+# The real config lives outside the repo; this is the shareable starting point.
 host: 127.0.0.1
 port: 11440
 
