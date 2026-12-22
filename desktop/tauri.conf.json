@@ -29,7 +29,7 @@
       "tooltip": "Rosie"
     },
     "security": {
-      "csp": null
+      "csp": "default-src 'self' http://localhost:8765; script-src 'self' 'unsafe-inline' http://localhost:8765; style-src 'self' 'unsafe-inline' http://localhost:8765; connect-src 'self' http://localhost:8765 ws://localhost:8765; img-src 'self' http://localhost:8765 data:; font-src 'self' http://localhost:8765"
     }
   },
   "bundle": {

@@ -168,7 +168,7 @@ button.chip:hover{border-color:rgba(255,255,255,.18);color:var(--fg)}.chip.bad{c
 @media(prefers-reduced-motion:reduce){.rs-dot.on,.rs-new{animation:none}}
 @media(max-width:899px){
  #app{grid-template-columns:1fr}
- #side{position:fixed;inset:0 auto 0 0;width:min(86vw,300px);z-index:50;transform:translateX(-102%);transition:transform .2s ease;box-shadow:10px 0 40px rgba(0,0,0,.5)}
+ #side{position:fixed;inset:0 auto 0 0;width:min(86vw,300px);z-index:50;transform:translateX(-102%);transition:transform .2s ease;box-shadow:10px 0 40px rgba(0,0,0,.5);overscroll-behavior:contain}
  body.side-open #side{transform:none;background:rgba(20,20,20,.98)}
  body.side-open #scrim{display:block;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:40;backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px)}
  #menu{display:inline-block}
@@ -537,7 +537,8 @@ html[data-theme="aurora"] .pp-wrap,html[data-theme="aurora"] .gstage{border-radi
  .m::before{width:24px;height:24px;left:6px;top:10px;font-size:calc(11px*var(--ts,1))}
  .bot.dim{padding-left:10px}
  #btns{padding:4px 10px 0;gap:6px;flex-wrap:wrap}
- #btns button,#talk{font-size:calc(13px*var(--ts,1));padding:6px 14px;min-height:36px}
+ #btns button,#talk{font-size:calc(13px*var(--ts,1));padding:6px 14px;min-height:44px}
+ .chat .mn{opacity:.5}
  #top{padding:calc(8px + env(safe-area-inset-top,0px)) 12px 8px}
  #ttl{font-size:calc(16px*var(--ts,1))}
  #chatview>*{max-width:100%}
