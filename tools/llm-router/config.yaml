@@ -22,6 +22,7 @@ backends:
 
 routing:
   default_tier: auto
+  token_threshold: 2000
 
   light_keywords:
     - summarize
