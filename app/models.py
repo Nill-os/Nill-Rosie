@@ -12,7 +12,7 @@ import testguard
 import workflows
 import ollama_url
 
-DEFAULT = "qwen3.5:9b"
+DEFAULT = "huihui_ai/qwen3-abliterated:30b-a3b"
 OLLAMA = ollama_url.BASE
 GPU_FIT_BYTES = 7_000_000_000  # board #749 why-gpu-fit-size
 _lock = threading.Lock()

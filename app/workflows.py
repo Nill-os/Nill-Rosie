@@ -20,7 +20,7 @@ MEMFILE = VAULT / "memory.md"
 DAILY = VAULT / "Daily Notes"
 MEETINGS = VAULT / "Meetings"
 OLLAMA = ollama_url.BASE + "/api/chat"
-MODEL = "qwen3.5:9b"
+MODEL = "huihui_ai/qwen3-abliterated:30b-a3b"
 SCRATCH_HEADER = "# Scratch Pad\n\nDump anything here (or say \"jot that down\"). Run /sync to sort it.\n\n"
 MEM_SECTIONS = [("focus", "Current focus"), ("waiting_on", "Waiting on"), ("people", "People"),
                 ("followups", "Follow-ups"), ("decisions", "Recent decisions")]

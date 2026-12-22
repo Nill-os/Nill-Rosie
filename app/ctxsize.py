@@ -22,7 +22,7 @@ status = {"running": False, "model": "", "step": "", "log": [], "result": None, 
 
 
 def _model(model=None) -> str:
-    return model or config.load().get("chat_model") or "qwen3.5:9b"
+    return model or config.load().get("chat_model") or "huihui_ai/qwen3-abliterated:30b-a3b"
 
 
 def settings(model=None) -> dict:

@@ -19,7 +19,7 @@ def test_refusal_detector():
 
 def test_every_phone_tool_is_registered_and_grouped():
     names = [n for n in agent.TOOLS if n.startswith("phone_")]
-    assert len(names) >= 14 and all(agent.GROUPS[n] in ("phone", "internal") for n in names)
+    assert len(names) >= 14 and all(agent.GROUPS[n] in ("phone", "phone_extra", "internal") for n in names)
     assert agent.GROUPS["phone_screen_tap"] == "internal"  # board #844 safety-screen-tap-confirm
 
 

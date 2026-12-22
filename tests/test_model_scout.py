@@ -12,8 +12,8 @@ CURRENT = "huihui_ai/qwen3.5-abliterated:9b"
 NIGHT = dt.datetime(2026, 10, 23, 1, 0).astimezone()
 
 
-def hf(rid, params=8e9, base=None, created="2026-10-17T09:00:00.000Z", downloads=100, likes=0):
-    return {"id": rid, "gguf": {"total": params, "architecture": "x"}, "createdAt": created, "downloads": downloads, "likes": likes,
+def hf(rid, params=8e9, base=None, created="2026-10-17T09:00:00.000Z", downloads=100, likes=0, arch="x"):
+    return {"id": rid, "gguf": {"total": params, "architecture": arch}, "createdAt": created, "downloads": downloads, "likes": likes,
             "cardData": {"base_model": base} if base else {}}
 
 
@@ -36,8 +36,8 @@ def fresh(monkeypatch, tmp_path):
 
 def test_only_chat_models_that_fit_her_graphics_card_and_are_new_become_candidates():
     j = lambda m, f=None, bases=(): ms.judge(m, f, CURRENT, set(bases))
-    assert j(hf("a/Qwen3.8-27B-abliterated-GGUF", 27e9))["why"].startswith("27B parameters")
     assert j(hf("a/Qwen3.5-2B-abliterated-GGUF", 2e9))["status"] == "skipped"
+    assert j(hf("a/Huge-50B-abliterated-GGUF", 50e9))["why"].startswith("50B parameters")
     assert j(hf("a/Llama-8B-abliterated-LoRA"))["why"] == "not a chat model"
     assert j(hf("a/x-GGUF", base="dalatexcoder/Rice-Cracker-Qwen3.5-8B-Abliterated-Base"))["why"] == "not a chat model"
     assert j(hf("b/Huihui-Qwen3.5-9B-abliterated-GGUF", 9.6e9, base="huihui-ai/Huihui-Qwen3.5-9B-abliterated"))["why"] == "the same model she is on"
@@ -47,13 +47,16 @@ def test_only_chat_models_that_fit_her_graphics_card_and_are_new_become_candidat
     assert "too big for the graphics card" in j(hf("d/m-GGUF"), files(7.4e9))["why"]
     c = j(hf("d/m-GGUF"), files(4.9e9))
     assert c["status"] == "candidate" and c["pull"] == "hf.co/d/m-GGUF:Q4_K_M" and c["file_gb"] == 4.9
+    moe = j(hf("e/Qwen3-30B-MoE-abliterated-GGUF", 30e9, arch="qwen3moe"), files(18.7e9))
+    assert moe["status"] == "candidate" and moe["moe"]
+    assert "too big for GPU + RAM" in j(hf("f/Huge-MoE-GGUF", 35e9, arch="deepmoe"), files(25e9))["why"]
 
 
 def test_research_judges_each_model_once_and_keeps_one_copy_of_each(monkeypatch):
     asked = []
     listing = [hf("a/Llama-3.1-8B-abliterated-GGUF", base="meta-llama/llama-3.1-8b", downloads=50),
                hf("b/Llama-3.1-8B-abliterated-i1-GGUF", base="meta-llama/llama-3.1-8b"),
-               hf("c/Big-30B-abliterated-GGUF", 30e9)]
+               hf("c/Big-50B-abliterated-GGUF", 50e9)]
 
     def get(url):
         asked.append(url)
@@ -63,7 +66,7 @@ def test_research_judges_each_model_once_and_keeps_one_copy_of_each(monkeypatch)
     seen = ms.load()["seen"]
     assert seen["a/Llama-3.1-8B-abliterated-GGUF"]["status"] == "candidate"
     assert seen["b/Llama-3.1-8B-abliterated-i1-GGUF"]["why"] == "a copy of one already found"
-    assert len(asked) == 2  # board #871 quirk-big-file-unopened
+    assert len(asked) == 2
     asked.clear()
     assert ms.research() == 0 and len(asked) == 1
     assert not ms.research_due(ms.load(), ms._now()) and ms.research_due({}, ms._now())

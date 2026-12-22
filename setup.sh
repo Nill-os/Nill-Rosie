@@ -7,7 +7,7 @@ step() { printf '\n\033[1;36m== %s\033[0m\n' "$1"; }
 note() { printf '   %s\n' "$1"; }
 
 [ "$(id -u)" -ne 0 ] || { echo "Run this as yourself, not with sudo (it asks for your password when it needs it)."; exit 1; }
-[ "$D" = "$HOME/assistant" ] || { echo "Rosie must live in ~/assistant. Run: git clone https://github.com/Nill-os/rosie ~/assistant"; exit 1; }
+[ "$D" = "$HOME/assistant" ] || { echo "Rosie must live in ~/assistant. Run: git clone https://github.com/Nill-os/Nill-Rosie ~/assistant"; exit 1; }
 command -v apt-get >/dev/null || { echo "This setup script is for Ubuntu or Debian (apt)."; exit 1; }
 
 step "1/11 System packages"

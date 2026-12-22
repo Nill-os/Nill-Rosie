@@ -92,8 +92,9 @@ def test_the_menu_groups_pages_by_what_she_is_doing_and_settings_stands_alone():
     js = (ROOT / "static" / "app.js").read_text()
     nav = re.search(r"const NAV = \[.*?\]\];", js, re.S).group(0)
     heads = re.findall(r"\['-', '([^']*)'\]", nav)
-    assert heads == ["My day", "Learn and grow", "Work", "Rosie and helpers", "System", ""]
-    assert nav.index("'lifequest'") < nav.index("'-', 'Work'") and nav.rstrip().endswith("['settings', '⚙', 'Settings']];")
+    assert heads == ["", "More", "System", ""]
+    assert nav.rstrip().endswith("['settings', '⚙', 'Settings']];")
+    assert "'corner'" in nav and "'study'" in nav
     assert "store.get('nav.folded', ['Advanced'])" in js and "navRail()" in js
 
 

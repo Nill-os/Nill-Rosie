@@ -3,7 +3,7 @@
 # (from winget) and the shortcuts. Run it again any time: it keeps Rosie's data.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$Repo = if ($env:ROSIE_REPO) { $env:ROSIE_REPO } else { 'Nill-os/rosie' }
+$Repo = if ($env:ROSIE_REPO) { $env:ROSIE_REPO } else { 'Nill-os/Nill-Rosie' }
 $Raw = "https://raw.githubusercontent.com/$Repo/main/tools/windows"
 $Root = "$env:LOCALAPPDATA\Rosie"
 $UvVersion = '0.12.9'
@@ -24,7 +24,7 @@ if (-not (Test-Path $uv)) {
 Invoke-WebRequest "$Raw/launcher.py" -OutFile "$Root\launcher.py"
 Invoke-WebRequest "$Raw/Rosie.bat" -OutFile "$Root\Rosie.bat"
 Invoke-WebRequest "$Raw/Rosie%20Google%20Sign-in.bat" -OutFile "$Root\Rosie Google Sign-in.bat"
-if ($Repo -ne 'Nill-os/rosie') { Set-Content "$Root\update.json" (@{ repo = $Repo } | ConvertTo-Json) -Encoding ASCII }   # PowerShell 5.1's UTF8 adds a BOM that json can't read
+if ($Repo -ne 'Nill-os/Nill-Rosie') { Set-Content "$Root\update.json" (@{ repo = $Repo } | ConvertTo-Json) -Encoding ASCII }   # PowerShell 5.1's UTF8 adds a BOM that json can't read
 & $uv python install 3.12
 if ($LASTEXITCODE -ne 0) { throw 'Could not set up Python.' }
 

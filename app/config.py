@@ -5,7 +5,7 @@ from pathlib import Path
 
 PATH = Path(__file__).resolve().parent.parent / "data" / "config.json"
 DEFAULTS = {
-    "chat_model": "qwen3.5:9b",
+    "chat_model": "huihui_ai/qwen3-abliterated:30b-a3b",
     "token_report_on": True,
     "token_goal_main_share": 50,
     "token_goal_cache_read_ratio": 80,

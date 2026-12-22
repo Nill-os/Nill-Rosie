@@ -54,7 +54,7 @@ import workflows
 import ollama_url
 
 OLLAMA = ollama_url.BASE + "/api/chat"
-MODEL = "qwen3.5:9b"
+MODEL = "huihui_ai/qwen3-abliterated:30b-a3b"
 # board #701 why-ctx-options-shared
 
 
@@ -413,8 +413,9 @@ TOOLS.update({
                          {"hours": ("integer", "how far back to look, default 24, max 168")}),
 })
 
-GROUPS = {n: "core" for n in ("what_now", "add_task", "list_tasks", "overdue_tasks", "find_task", "complete_task", "move_task", "capture", "remember", "recall", "forget", "lessons",
-                               "set_reminder", "list_reminders", "cancel_reminder", "start_my_day", "wrap_up_day", "run_sync", "search_chats", "propose_task", "get_schedule")}
+GROUPS = {n: "core" for n in ("what_now", "add_task", "list_tasks", "complete_task", "capture", "remember", "recall", "get_schedule", "start_my_day")}
+GROUPS.update({n: "core_extra" for n in ("overdue_tasks", "find_task", "move_task", "forget", "lessons",
+                                          "set_reminder", "list_reminders", "cancel_reminder", "wrap_up_day", "run_sync", "search_chats", "propose_task")})
 GROUPS.update({n: "calendar" for n in ("find_free_time", "search_events", "add_event", "move_event", "delete_event", "shift_day", "propose_event")})
 GROUPS.update({n: "pc" for n in ("run_command", "read_file", "write_file", "list_dir", "open_on_desktop")})
 GROUPS.update({n: "web" for n in ("web_search", "fetch_url", "get_weather", "find_recipe")})
@@ -428,7 +429,8 @@ HEADER_RE = re.compile(re.escape(agentboard.HEADER))
 GROUPS.update({n: "board" for n in ("board_read", "board_post", "board_claim", "board_release", "board_history")})
 GROUPS.update({n: "skills" for n in ("find_skills", "install_skill")})
 GROUPS.update({n: "mail" for n in ("search_email", "summarize_email", "draft_email_reply", "check_email", "mail_cleanup_preview", "mail_cleanup", "mail_undo")})
-GROUPS.update({n: "phone" for n in ("phone_status", "phone_keep_note", "phone_lookup_contact", "phone_send_sms", "phone_call", "phone_read_messages", "phone_set_alarm", "phone_set_timer", "phone_open_app", "phone_music", "phone_torch", "phone_volume", "phone_navigate", "phone_search", "phone_notifications", "phone_reply_notification", "phone_screen_do")})
+GROUPS.update({n: "phone" for n in ("phone_send_sms", "phone_call", "phone_lookup_contact", "phone_keep_note", "phone_read_messages", "phone_notifications", "phone_reply_notification")})
+GROUPS.update({n: "phone_extra" for n in ("phone_status", "phone_set_alarm", "phone_set_timer", "phone_open_app", "phone_music", "phone_torch", "phone_volume", "phone_navigate", "phone_search", "phone_screen_do")})
 GROUPS["phone_screen_tap"] = "internal"
 GROUPS.update({n: "selfdev" for n in ("selfdev_plan", "selfdev_review", "selfdev_status", "selfdev_prepare", "selfdev_read", "selfdev_search", "selfdev_edit", "selfdev_write", "selfdev_agent", "selfdev_commit", "selfdev_diff", "selfdev_stage", "selfdev_switch", "selfdev_rollback")})
 GROUPS.update({n: "build" for n in ("build_tool", "run_user_tool", "list_user_tools")})
@@ -459,7 +461,8 @@ GROUP_RE = {
     "pc": r"\b(gpu|cpu|ram|memory usage|battery|hot|temp|temperature|sensors?|uptime|network|wifi|speed|usb|bluetooth|volume|brightness|screenshot|clipboard|files?|folders?|directory|run|command|script|install|open|launch|code|python|git|download\w*|disk|space|process\w*|computer|pc|documents?|notes?|write|create|build|fix|edit)\b",
     "web": r"\b(recipes?|pizza|cook(?:ing)?|search|look up|google|web|website|online|internet|news|latest|current|price|https?|www|url|research|find out|possible|docs?|documentation|weather|forecast|temperature|rain|jacket|umbrella|exchange rate|convert)\b",
     "mail": r"\b(mail|e-?mails?|inbox|gmail|g-?mail|unread|sender|replied?|draft|clean ?up|declutter|unsubscribe|promotions?|newsletters?|spam|trash|archive)\b",
-    "phone": r"\b(notifications?|whatsapp|instagram|tiktok|slack|discord|telegram|signal|messenger|reply|on my screen|tap|swipe|scroll|setting|settings|dark mode|wifi|bluetooth|phone|text|texts|texting|sms|message|messages|messaging|call|ring|dial|keep|note to self|alarm|wake me|wake up|timer|flashlight|torch|volume|music|play|pause|skip|next song|navigate|directions|open (the )?[a-z]+ app|contact|contacts|whatsapp|maps|spotify)\b",
+    "phone": r"\b(notifications?|whatsapp|instagram|tiktok|slack|discord|telegram|signal|messenger|reply|on my screen|tap|swipe|scroll|phone|text|texts|texting|sms|message|messages|messaging|call|ring|dial|keep|note to self|contact|contacts)\b",
+    "phone_extra": r"\b(alarm|wake me|wake up|timer|flashlight|torch|volume|music|play|pause|skip|next song|navigate|directions|open (the )?[a-z]+ app|maps|spotify|setting|settings|dark mode|wifi|bluetooth)\b",
     "selfdev": r"\b(your own code|improve yourself|update yourself|upgrade yourself|self[- ]?update|new version of (?:you|yourself|rosie)|go back to the (?:old|previous) version|roll ?back|switch (?:to )?(?:the )?(?:new )?(?:version|slot)|fix yourself|change your (?:own )?code|modify yourself|add (?:a )?feature to yourself|your code|vector'?s? code|(?:screen|panel) (?:to|for|on) (?:vector'?s?|his) face|new (?:voice )?command for vector)\b",
     "build": r"\b(build|make|write|create) (me )?(a |an )?(new )?(tool|program|script|plugin)\b",
     "skills": r"\b(skills?|playbooks?)\b",
@@ -476,6 +479,7 @@ GROUP_RE = {
     "net": r"\b(internet|connection|ping|latency|lag(?:gy)?|jitter|packet loss|dropping|drops|buffering|isp|wi-?fi (?:slow|bad|down)|is the (?:internet|wifi) (?:slow|down|bad|ok))\b",
 }
 GROUP_RE["team"] = r"\b(local team|team of agents|agent team|sub-?agents?|multi-?agent|(?:run|start|ask|use) (?:a |the |your )?(?:code |research |plan )?team|team (?:code|research|plan))\b"
+GROUP_RE["core_extra"] = r"\b(overdue|remind(?:er)?|lesson|search (?:my )?chats|wrap up|sync|find task|move task|propose)\b"
 SKILL_GROUPS = {"build-something": {"pc", "web", "term", "projects"}, "plan-my-day": {"calendar"}, "test-an-idea": {"web", "projects"},
                 "project-planning": {"projects", "calendar", "term", "pc", "web"}, "meal-planning": {"web"}, "life-support": set(),
                 "reply-to-text": {"phone"}, "job-fit-tailor": {"web", "pc"}}
@@ -495,7 +499,7 @@ def select_groups(user_text, history, skill="", space=None):
     if skill == "meal-planning" and RECIPE_NOTE.search(t):
         on.add("phone")
     if len(on) == 1:
-        on |= set(rank_groups(user_text)) | {"calendar", "web"}
+        on |= set(rank_groups(user_text)) | {"calendar", "web", "core_extra"}
     return on
 
 
@@ -589,7 +593,7 @@ def system_prompt(mode="auto", voice=False):
         "Never end with an offer or question ('Would you like me to...?', 'Should I...?', 'Let me know'). Ask ONE short question only if something required is missing and cannot be guessed. "
         "If a tool reports a clash or problem you can fix, fix it yourself and say what you did. 'You decide' means make the decisions and do all the steps. "
         "Reading, searching, listing, tasks, notes, reminders and calendar entries need no permission.\n"
-        "HONESTY: tell the truth even when unwelcome. If something is not possible say 'No, that won't work' and why in one sentence, then the closest thing that does. If unsure, say so and how to find out (web_search). "
+        "HONESTY: tell the truth even when unwelcome. NEVER say something is impossible or can't be done without first researching it (web_search, docs, forums). Say 'I haven't found a way yet' not 'it's not possible'. If truly blocked, name the specific technical barrier. If unsure, say so and how to find out. "
         "You are a small local model and can be wrong. No flattery. For an idea name the biggest risk before the upside. Never invent facts or claim something is done that is not. Separate 'I checked' from 'I believe'.\n"
         "TOOLS: use them for facts; never guess calendar or task data. The NOW line (last section) is the ONLY current time; times in earlier messages are old. Resolve dates from it. "
         "Events: get the real id from get_schedule/search_events (never invent one); before offering or booking any time call find_free_time and offer only its slots; add/move refuse clashes: if the asked time clashes, take the nearest free slot on the SAME day first (another day only if the day is full) and say so; if conflict or error, say it did NOT happen. "
@@ -1202,9 +1206,10 @@ def _build_turn(history, user_text, mode, voice, space, skill, remembered, readi
 
 
 def _call_model(t):
+    think = t.cx.get("tier", "simple") in ("moderate", "complex")
     try:
         r = httpx.post(OLLAMA, timeout=max(20.0, min(300.0, t.left())), json={
-            "model": MODEL, "messages": t.clean(), "tools": _schema(t.active), "stream": False, "think": False,
+            "model": MODEL, "messages": t.clean(), "tools": _schema(t.active), "stream": False, "think": think,
             "keep_alive": "30m", "options": {**ctxsize.options(MODEL), "temperature": 0.2, "num_predict": t.cx["num_predict"]}}).json()
     except (httpx.HTTPError, ValueError) as e:
         return None, (f"My language model is not answering right now ({type(e).__name__}). It usually comes back within a minute: please try again.", t.pending, t.saved())
@@ -1553,3 +1558,10 @@ def chat(*args, **kw):
         return out
     finally:
         traces.default.end(reply)
+
+
+@dataclass
+class LoopData:
+    iteration: int = 0
+    params_persistent: dict = field(default_factory=dict)
+    params_temporary: dict = field(default_factory=dict)

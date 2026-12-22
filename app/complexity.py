@@ -7,7 +7,7 @@ STEPS = (6, 8, 10, 10)
 DEADLINES = (90, 180, 360, 600)
 
 GREETING = re.compile(r"^\s*(hi|hello|hey|yo|thanks|thank you|ok|okay|cool|good (morning|night|evening|afternoon)|how are you|what'?s up|bye|goodbye|yes|no|sure)\b[\s\w,.!?']{0,30}$", re.I)
-CODE = re.compile(r"```|\bdef \w+\(|\bfunction\b|\bclass \w+|\bimport \w+|\b(bug|stack ?trace|traceback|regex|sql|python|script|refactor|compile)\b", re.I)
+CODE = re.compile(r"```|\bdef \w+\(|\bfunction\b|\bclass \w+|\bimport \w+|\b(bug|stack ?trace|traceback|regex|sql|python|script|refactor|compile|kotlin|android|flutter|react|typescript|javascript|rust|java|app|api|database|sqlite|gui|desktop|program|algorithm|data structure|debug|error|exception|test|unit test)\b", re.I)
 MATH = re.compile(r"\d\s*[-+*/^=]\s*\d|\b(calculate|equation|integral|derivative|percent|average|sum of|solve)\b", re.I)
 MULTI = re.compile(r"\b(and then|after that|afterwards|next,|finally|step by step)\b|\bfirst\b.{0,200}\bthen\b|(^|\n)\s*\d+[.)]\s", re.I | re.S)
 ANALYSIS = re.compile(r"\b(explain|compare|why|plan|analy[sz]e|summari[sz]e|pros and cons|trade-?offs?|evaluate|research|review|difference between|how does)\b", re.I)

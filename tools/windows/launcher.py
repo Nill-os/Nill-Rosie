@@ -30,7 +30,7 @@ PROBATION_S = 30 * 60
 STARTUP_GRACE_S = 5 * 60
 IDLE_TO_SWITCH_S = 15 * 60
 NIGHT = (2, 5)
-DEFAULTS = {"repo": "Nill-os/rosie", "branch": "main", "auto": True, "host": "127.0.0.1"}
+DEFAULTS = {"repo": "Nill-os/Nill-Rosie", "branch": "main", "auto": True, "host": "127.0.0.1"}
 WIN = sys.platform == "win32"
 SIGN_IN_BAT = "Rosie Google Sign-in.bat"
 UA = {"User-Agent": "rosie-updater", "Accept": "application/vnd.github+json"}

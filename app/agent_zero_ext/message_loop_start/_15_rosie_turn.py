@@ -38,3 +38,6 @@ class RosieTurn(Extension):
                 _note(found.group(1), self.agent.context.id)
             except OSError:
                 pass
+
+
+RosieLoop = RosieTurn

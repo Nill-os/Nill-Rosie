@@ -325,3 +325,6 @@ class ClaudeLoop(Extension):
                 shown.update(content=text)
             except Exception:
                 pass
+
+
+ClaudeCheck = ClaudeLoop

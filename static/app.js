@@ -92,13 +92,15 @@ t.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !
 
 function setHeader(title, actions) { $('#ttl').textContent = title; $('#actions').replaceChildren(...(actions || [])); }
 function show(...nodes) { $('#view').replaceChildren(h('div', { class: 'page' }, ...nodes)); $('#view').scrollTop = 0; }
-const NAV = [['-', 'My day'], ['home', '⌂', 'Home'], ['inbox', '🔔', 'Inbox'], ['calendar', '▦', 'Calendar'], ['tasks', '✓', 'Tasks'], ['mail', '📧', 'Mail'],
-  ['-', 'Learn and grow'], ['lifequest', '★', 'Life Quest'], ['brief', '☀', 'Morning'],
-  ['-', 'Work'], ['projects', '🧭', 'Projects'], ['meetings', '🎙', 'Meetings'], ['notes', '✎', 'Notes'],
-  ['-', 'Rosie and helpers'], ['agentzero', '🧠', 'Agent Zero'], ['corner', '❀', "Rosie's corner"], ['memory', '◈', 'Memory'], ['skills', '✦', 'Skills'], ['vector', '🤖', 'Vector'],
+const NAV = [['-', ''], ['home', '💬', 'Chat'], ['resale', '📡', 'Resale'], ['memory', '◈', 'Memory'], ['paper', '📰', 'Paper'],
+  ['corner', '❀', "Rosie's corner"],
+  ['-', 'More'], ['inbox', '🔔', 'Inbox'], ['calendar', '▦', 'Calendar'], ['tasks', '✓', 'Tasks'], ['mail', '📧', 'Mail'],
+  ['study', '📚', 'Study'], ['lifequest', '★', 'Life Quest'], ['brief', '☀', 'Morning'], ['projects', '🧭', 'Projects'],
+  ['meetings', '🎙', 'Meetings'], ['notes', '✎', 'Notes'], ['jobhunt', '💼', 'Job Hunt'],
+  ['agentzero', '🧠', 'Agent Zero'], ['skills', '✦', 'Skills'], ['vector', '🤖', 'Vector'],
   ['-', 'System'], ['deck', '◫', 'Agent Deck'],
   ['-', ''], ['settings', '⚙', 'Settings']];
-const TABS = { home: [['home', 'Home'], ['chats', 'Chats']], brief: [['brief', 'Morning'], ['paper', 'Morning Paper']], memory: [['memory', 'Memory'], ['graph', 'Memory graph']],
+const TABS = { home: [['home', 'Chat'], ['chats', 'Chats']], brief: [['brief', 'Morning'], ['paper', 'Morning Paper']], memory: [['memory', 'Memory'], ['graph', 'Memory graph']],
   deck: [['deck', 'Agent Deck'], ['servers', 'Servers'], ['jobs', 'Jobs'], ['tokens', 'Tokens'], ['claudetasks', 'Claude Tasks'], ['terminal', 'Terminal']] };
 const TAB_GROUP = {}; for (const [g, list] of Object.entries(TABS)) for (const [k] of list) TAB_GROUP[k] = g;
 let menuLayout = [];

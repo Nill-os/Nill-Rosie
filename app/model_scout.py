@@ -30,8 +30,10 @@ HF = "https://huggingface.co"
 SEARCH = (HF + "/api/models?search=abliterated&filter=gguf&sort=createdAt&direction=-1&limit=100"
           "&expand[]=gguf&expand[]=createdAt&expand[]=downloads&expand[]=likes&expand[]=cardData")
 RESEARCH_EVERY_S = 12 * 3600
-MIN_PARAMS, MAX_PARAMS = 6e9, 12e9  # board #748 why-model-size-band
+MIN_PARAMS, MAX_PARAMS = 6e9, 40e9  # board #3835 expanded for 32GB RAM (MoE 30-35B)
 QUANT = "Q4_K_M"
+MOE_ARCH = re.compile(r"moe", re.I)
+TOTAL_FIT_BYTES = 24_000_000_000  # board #3835 GPU+RAM budget for MoE models
 NOT_CHAT = re.compile(r"lora|control.?vector|encoder|upsampler|embed|reward|draft|tts|whisper|(?:^|[-_/])base(?:$|[-_])", re.I)
 MIN_AGE_H = 24  # board #748 why-wait-day-before-test
 TEST_FROM, TEST_TO = dt.time(0, 30), dt.time(1, 45)
@@ -107,9 +109,12 @@ def judge(m: dict, files: list[dict] | None, current: str, bases: set[str]) -> d
     if not q:
         return {**rec, "status": "skipped", "why": f"no {QUANT} file"}
     size = int(q[0].get("size") or 0)
-    if size > models.GPU_FIT_BYTES:
-        return {**rec, "status": "skipped", "why": f"{size / 1e9:.1f} GB: too big for the graphics card"}
-    return {**rec, "status": "candidate", "why": "", "file_gb": round(size / 1e9, 1), "pull": f"hf.co/{rid}:{QUANT}"}
+    is_moe = bool(MOE_ARCH.search(g.get("architecture", "")))
+    max_bytes = TOTAL_FIT_BYTES if is_moe else models.GPU_FIT_BYTES
+    if size > max_bytes:
+        where = "GPU + RAM" if is_moe else "the graphics card"
+        return {**rec, "status": "skipped", "why": f"{size / 1e9:.1f} GB: too big for {where}"}
+    return {**rec, "status": "candidate", "why": "", "file_gb": round(size / 1e9, 1), "pull": f"hf.co/{rid}:{QUANT}", "moe": is_moe}
 
 
 def research() -> int:

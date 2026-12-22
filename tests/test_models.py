@@ -10,12 +10,12 @@ import models
 import workflows
 
 TAGS = {"models": [
-    {"name": "qwen3.5:9b", "size": 6_600_000_000, "digest": "a", "details": {"parameter_size": "9.7B"}},
+    {"name": "huihui_ai/qwen3-abliterated:30b-a3b", "size": 18_000_000_000, "digest": "a", "details": {"parameter_size": "30.5B"}},
     {"name": "llama3.1:8b", "size": 4_900_000_000, "digest": "b"},
     {"name": "qwen3-30b:latest", "size": 18_000_000_000, "digest": "c"},
     {"name": "nomic-embed-text:latest", "size": 274_000_000, "digest": "d"},
     {"name": "plain:latest", "size": 3_000_000_000, "digest": "e"}]}
-CAPS = {"qwen3.5:9b": ["completion", "vision", "tools", "thinking"], "llama3.1:8b": ["completion", "tools"],
+CAPS = {"huihui_ai/qwen3-abliterated:30b-a3b": ["completion", "vision", "tools", "thinking"], "llama3.1:8b": ["completion", "tools"],
         "qwen3-30b:latest": ["completion", "tools"], "nomic-embed-text:latest": ["embedding"], "plain:latest": ["completion"]}
 
 
@@ -43,7 +43,7 @@ def fake_ollama(monkeypatch):
 
 def test_installed_marks_usable_and_gpu_fit(fake_ollama):
     rows = {r["name"]: r for r in models.installed()}
-    assert rows["qwen3.5:9b"]["usable"] and rows["qwen3.5:9b"]["fits_gpu"] and rows["qwen3.5:9b"]["vision"]
+    assert rows["huihui_ai/qwen3-abliterated:30b-a3b"]["usable"] and not rows["huihui_ai/qwen3-abliterated:30b-a3b"]["fits_gpu"] and rows["huihui_ai/qwen3-abliterated:30b-a3b"]["vision"]
     assert rows["qwen3-30b:latest"]["usable"] and not rows["qwen3-30b:latest"]["fits_gpu"]
     assert not rows["nomic-embed-text:latest"]["usable"] and "embedding" in rows["nomic-embed-text:latest"]["why_not"]
     assert not rows["plain:latest"]["usable"] and "tools" in rows["plain:latest"]["why_not"]
@@ -64,10 +64,10 @@ def test_failed_test_answer_keeps_current_model(fake_ollama, monkeypatch):
     def boom(n):
         raise RuntimeError("model requires more system memory")
     monkeypatch.setattr(models, "_probe", boom)
-    with pytest.raises(ValueError, match="stays on qwen3.5:9b"):
+    with pytest.raises(ValueError, match="stays on huihui_ai/qwen3-abliterated:30b-a3b"):
         models.switch("qwen3-30b:latest")
-    assert agent.MODEL == workflows.MODEL == corner_browse.MODEL == "qwen3.5:9b"
-    assert config.load().get("chat_model") == "qwen3.5:9b"
+    assert agent.MODEL == workflows.MODEL == corner_browse.MODEL == "huihui_ai/qwen3-abliterated:30b-a3b"
+    assert config.load().get("chat_model") == "huihui_ai/qwen3-abliterated:30b-a3b"
 
 
 @pytest.mark.parametrize("name,msg", [("missing:1b", "not installed"), ("nomic-embed-text:latest", "embedding"), ("plain:latest", "tools"), ("", "not installed")])
@@ -75,7 +75,7 @@ def test_switch_refuses_unusable(fake_ollama, monkeypatch, name, msg):
     monkeypatch.setattr(models, "_probe", lambda n: pytest.fail("must not test an unusable model"))
     with pytest.raises(ValueError, match=msg):
         models.switch(name)
-    assert agent.MODEL == "qwen3.5:9b"
+    assert agent.MODEL == "huihui_ai/qwen3-abliterated:30b-a3b"
 
 
 def test_load_saved_uses_pick_or_falls_back(fake_ollama):
@@ -89,7 +89,7 @@ def test_load_saved_uses_pick_or_falls_back(fake_ollama):
     cfg["chat_model"] = "gone:7b"
     config.save(cfg)
     models.load_saved()
-    assert agent.MODEL == "qwen3.5:9b" and "gone:7b is not installed" in models.last_problem
+    assert agent.MODEL == models.DEFAULT and "gone:7b is not installed" in models.last_problem
 
 
 def test_probe_needs_a_real_answer(monkeypatch):
@@ -110,7 +110,7 @@ def test_models_api(fake_ollama, monkeypatch):
     import hub
     monkeypatch.setattr(models, "_probe", lambda n: 1.0)
     d = hub.models_get()
-    assert d["current"] == "qwen3.5:9b" and d["default"] == "qwen3.5:9b" and len(d["models"]) == 5
+    assert d["current"] == "huihui_ai/qwen3-abliterated:30b-a3b" and d["default"] == "huihui_ai/qwen3-abliterated:30b-a3b" and len(d["models"]) == 5
     assert hub.models_set(hub.ModelPick(model="llama3.1:8b"))["model"] == "llama3.1:8b"
     bad = hub.models_set(hub.ModelPick(model="plain:latest"))
     assert bad.status_code == 400 and agent.MODEL == "llama3.1:8b"

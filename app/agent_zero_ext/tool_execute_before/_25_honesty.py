@@ -44,3 +44,6 @@ class DeviceHonesty(Extension):
             return
         loop.params_persistent[NOTED] = True
         raise RepairableException(TRUTH)
+
+
+Honesty = DeviceHonesty

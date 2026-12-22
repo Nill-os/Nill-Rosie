@@ -30,7 +30,7 @@ def test_rank_groups_uses_descriptions():
 
 
 def test_select_groups_falls_back_to_calendar_web_when_nothing_scores():
-    assert agent.select_groups("zzzqqq", []) == {"core", "calendar", "web"}
+    assert agent.select_groups("zzzqqq", []) == {"core", "calendar", "web", "core_extra"}
 
 
 def test_select_groups_ranker_adds_group():

@@ -37,7 +37,7 @@ Rosie is a private AI assistant that runs on your own PC, Linux or Windows. The 
 1. Clone Rosie into `~/assistant`. The path matters.
 
    ```bash
-   git clone https://github.com/Nill-os/rosie ~/assistant
+   git clone https://github.com/Nill-os/Nill-Rosie ~/assistant
    ```
 
 2. Run the setup script and follow its prompts:
@@ -57,7 +57,7 @@ To use a different model, run `ROSIE_MODEL=<name> ./setup.sh`, or pick one later
 1. Open PowerShell and run:
 
    ```powershell
-   irm https://raw.githubusercontent.com/Nill-os/rosie/main/tools/windows/install.ps1 | iex
+   irm https://raw.githubusercontent.com/Nill-os/Nill-Rosie/main/tools/windows/install.ps1 | iex
    ```
 
    It checks what the PC already has and adds only what is missing: Ollama (from winget), Python, Rosie, and the model. Agent Zero needs Docker Desktop. Rosie goes in `%LOCALAPPDATA%\Rosie`. Run it again any time to repair an install. It keeps Rosie's data.
