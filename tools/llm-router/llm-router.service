@@ -1,0 +1,13 @@
+[Unit]
+Description=LLM Router — distributed task routing
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/tools/llm-router
+ExecStart=/usr/bin/python3 -m uvicorn router:app --host 127.0.0.1 --port 11440
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

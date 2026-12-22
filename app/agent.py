@@ -53,7 +53,7 @@ import tasks
 import workflows
 import ollama_url
 
-OLLAMA = ollama_url.BASE + "/api/chat"
+OLLAMA = ollama_url.ROUTER + "/api/chat"
 MODEL = "huihui_ai/qwen3-abliterated:30b-a3b"
 # board #701 why-ctx-options-shared
 

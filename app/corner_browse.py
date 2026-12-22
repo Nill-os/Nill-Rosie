@@ -21,8 +21,8 @@ import injectscan
 import web
 import ollama_url
 
-OLLAMA_CHAT = ollama_url.BASE + "/api/chat"
-OLLAMA_GENERATE = ollama_url.BASE + "/api/generate"
+OLLAMA_CHAT = ollama_url.ROUTER + "/api/chat"
+OLLAMA_GENERATE = ollama_url.ROUTER + "/api/generate"
 OLLAMA_SHOW = ollama_url.BASE + "/api/show"
 MODEL = "huihui_ai/qwen3-abliterated:30b-a3b"
 CTX_OPTIONS = {"num_ctx": 32768}

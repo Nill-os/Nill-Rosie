@@ -1,0 +1,57 @@
+host: 127.0.0.1
+port: 11440
+
+backends:
+  local:
+    name: "Local Ollama"
+    url: "http://127.0.0.1:11434"
+    api_style: ollama
+    model: "your-model-here"
+    priority: 1
+    health_interval: 30
+
+  remote:
+    name: "Remote LLM"
+    url: "http://REMOTE_HOST:8080"
+    api_style: openai
+    model: "remote-model"
+    priority: 2
+    health_interval: 30
+
+routing:
+  default_tier: auto
+
+  light_keywords:
+    - summarize
+    - summary
+    - extract
+    - classify
+    - draft
+    - commit message
+    - boilerplate
+    - translate
+    - rewrite
+    - format
+    - simple
+    - one word
+    - short answer
+    - list
+    - outline
+
+  heavy_keywords:
+    - plan
+    - debug
+    - security
+    - review
+    - architect
+    - refactor
+    - analyze
+    - implement
+    - fix
+    - audit
+    - complex
+    - explain why
+    - step by step
+    - code
+    - write a function
+    - design
