@@ -35,6 +35,23 @@ class Follow(BaseModel):
     section: str = ""
 
 
+@router.get("/api/paper/puzzle")
+def paper_puzzle(day: str | None = None):
+    d = _day(day)
+    p = paper.for_day(d) if d else None
+    if not p:
+        return err("No paper for that day.", 404)
+    fun = (p.get("data") or {}).get("fun") or {}
+    sdk = fun.get("sudoku")
+    cph = fun.get("cipher")
+    out = {"day": d}
+    if sdk:
+        out["sudoku"] = {"puzzle": sdk["puzzle"], "solution": sdk["solution"], "level": sdk.get("level", ""), "givens": sdk.get("givens", 0)}
+    if cph:
+        out["cipher"] = {k: cph[k] for k in ("kind", "name", "how", "words", "hints", "filled", "plain") if k in cph}
+    return out
+
+
 @router.get("/api/paper")
 def paper_home(day: str | None = None):
     d = _day(day)

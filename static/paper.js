@@ -89,6 +89,7 @@ VIEWS.paper = async (arg) => {
   const tools = h('div', { class: 'card pp-tools' },
     h('div', { class: 'form' }, daySel, lookSeg,
       p ? btn('Print', 'sm', doPrint) : null, p ? btn('Email it to me', 'sm dim', doEmail) : null,
+      p ? btn('Play puzzles', 'sm pur', () => go('#/puzzle/' + d.day)) : null,
       p && st.pdf ? h('a', { class: 'btn sm dim', href: '/api/paper/pdf?day=' + d.day, target: '_blank', rel: 'noopener', style: 'display:inline-flex;align-items:center;text-decoration:none' }, 'PDF') : null),
     d.state.running ? h('div', { id: 'pp-step', class: 'muted', style: 'margin-top:8px' }, 'Making the paper: ' + (d.state.step || 'starting') + '…') : null,
     d.state.error ? h('div', { class: 'err', style: 'margin-top:8px' }, 'The last try failed: ' + d.state.error) : null,

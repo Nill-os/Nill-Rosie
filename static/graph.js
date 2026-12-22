@@ -362,7 +362,8 @@ VIEWS.graph = async () => {
   function pick(sx, sy) {
     let best = null, bd = Infinity;
     for (const n of G.nodes) {
-      const [x, y] = toScreen(n), r = Math.max(6, n.r * Math.sqrt(G.view.k) + 4), d = (x - sx) ** 2 + (y - sy) ** 2;
+      const touch = 'ontouchstart' in window ? 8 : 4;
+      const [x, y] = toScreen(n), r = Math.max(6 + touch, n.r * Math.sqrt(G.view.k) + touch), d = (x - sx) ** 2 + (y - sy) ** 2;
       if (d < r * r && d < bd) { best = n; bd = d; }
     }
     return best;
@@ -396,6 +397,29 @@ VIEWS.graph = async () => {
   };
   canvas.ondblclick = (e) => { const n = pick(...pos(e)); if (n) { search.value = n.name; G.q = n.name; load(); } };
   canvas.onwheel = (e) => { e.preventDefault(); G.moved = true; zoomAt(e.deltaY < 0 ? 1.15 : 1 / 1.15, ...pos(e)); };
+
+  let pinch0 = 0;
+  canvas.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 2) {
+      e.preventDefault();
+      const dx = e.touches[0].clientX - e.touches[1].clientX, dy = e.touches[0].clientY - e.touches[1].clientY;
+      pinch0 = Math.sqrt(dx * dx + dy * dy);
+    }
+  }, { passive: false });
+  canvas.addEventListener('touchmove', (e) => {
+    if (e.touches.length === 2 && pinch0 > 0) {
+      e.preventDefault();
+      const dx = e.touches[0].clientX - e.touches[1].clientX, dy = e.touches[0].clientY - e.touches[1].clientY;
+      const d = Math.sqrt(dx * dx + dy * dy), ratio = d / pinch0;
+      if (Math.abs(ratio - 1) > 0.02) {
+        const cx = (e.touches[0].clientX + e.touches[1].clientX) / 2, cy = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+        const b = canvas.getBoundingClientRect();
+        zoomAt(ratio, cx - b.left, cy - b.top);
+        pinch0 = d;
+      }
+    }
+  }, { passive: false });
+  canvas.addEventListener('touchend', () => { pinch0 = 0; }, { passive: true });
 
   function closeSide() { G.sel = null; side.hidden = true; paint(); }
 
