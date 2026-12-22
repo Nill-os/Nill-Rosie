@@ -323,28 +323,32 @@ async function refreshSide() {
   renderTabs((location.hash.replace(/^#\/?/, '') || 'home').split('/')[0]);
   drawChats();
 }
+function chatTimeGroup(updated) {
+  if (!updated) return 'Older';
+  const d = new Date(updated), now = new Date(), today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const diff = (today - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 86400000;
+  if (diff < 1) return 'Today';
+  if (diff < 2) return 'Yesterday';
+  if (diff < 7) return 'Previous 7 days';
+  if (diff < 30) return 'Previous 30 days';
+  return 'Older';
+}
 function drawChats() {
   const box = $('#chats'); if (!box) return;
-  const open = store.get('open_spaces', {}), spaces = sideData.spaces || [], chats = sideData.chats || [];
+  const chats = sideData.chats || [];
   const inChat = document.body.classList.contains('in-chat');
-  const known = new Set(spaces);
-  const labels = [...spaces.map((s) => [s, s]), ['Inbox', null]];
-  const extra = [...new Set(chats.map((c) => c.space).filter((s) => s && !known.has(s) && s !== 'Briefs'))];
-  extra.forEach((s) => labels.push([s, s]));
-  labels.push(['Briefs', 'Briefs']);
   const out = [];
-  for (const [label, sp] of labels) {
-    const list = chats.filter((c) => (c.space || null) === sp);
-    if (!list.length && (sp === null || sp === 'Briefs')) continue;
-    const closed = open[label] === undefined ? sp === 'Briefs' : open[label] === false;
-    const showAll = store.get('all_' + label, false);
-    out.push(h('div', { class: 'sp-h' + (closed ? ' closed' : ''), onclick: () => { open[label] = closed; store.set('open_spaces', open); drawChats(); } },
-      h('span', { class: 'tw' }, '▾'), label, sp !== 'Briefs' ? h('button', { class: 'add', 'aria-label': 'New chat in ' + label, title: 'New chat in ' + label, onclick: (e) => { e.stopPropagation(); newChat(sp); } }, '＋') : null));
-    if (closed) continue;
-    list.slice(0, showAll ? 99 : 6).forEach((c) => out.push(h('div', { class: 'chat' + (inChat && c.id === chatId ? ' on' : ''), 'data-id': c.id },
-      h('button', { class: 't', title: c.title, onclick: () => go('#/chat/' + c.id) }, c.title),
+  const groups = new Map();
+  for (const c of chats) {
+    const g = chatTimeGroup(c.updated);
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(c);
+  }
+  for (const [label, list] of groups) {
+    out.push(h('div', { class: 'sp-h' }, label));
+    list.forEach((c) => out.push(h('div', { class: 'chat' + (inChat && c.id === chatId ? ' on' : ''), 'data-id': c.id },
+      h('button', { class: 't', title: c.title + (c.space ? ' [' + c.space + ']' : ''), onclick: () => go('#/chat/' + c.id) }, c.title),
       h('button', { class: 'mn', 'aria-label': 'Chat menu', onclick: (e) => { e.stopPropagation(); chatMenu(c, e.currentTarget); } }, '⋯'))));
-    if (list.length > 6) out.push(h('button', { class: 'more', onclick: () => { store.set('all_' + label, !showAll); drawChats(); } }, showAll ? 'show less' : `show ${list.length - 6} more`));
   }
   box.replaceChildren(...out);
 }
@@ -1369,9 +1373,9 @@ VIEWS.settings = async (arg) => {
   }
 };
 
-const BIG = [['⏱ What now?', () => whatnow()], ['🏃 Running late', () => send("I'm running late. Ask me how many minutes behind I am, then fix my afternoon.")], ['➕ Add task', () => addTask()]];
+const BIG = [['What now?', () => whatnow()], ['Running late', () => send("I'm running late. Ask me how many minutes behind I am, then fix my afternoon.")], ['Add task', () => addTask()]];
 $('#btns').replaceChildren(...BIG.map(([l, f]) => h('button', { type: 'button', onclick: f }, l)));
-const GREETING = "Hi, I'm Rosie. Tell me what you need: type, or tap TALK and speak. Type / for commands. I'll tell you straight if something won't work.";
+const GREETING = "What can I help with?";
 function add(txt, cls) { const d = document.createElement('div'); d.className = 'm ' + cls; if (cls.includes('bot')) d.innerHTML = fmt(String(txt)); else d.textContent = txt; log.appendChild(d); log.scrollTop = log.scrollHeight; return d; }
 function setChatHeader() { setHeader(chatTitle + (chatSpace ? '  [' + chatSpace + ']' : ''), [...(a0Usable(a0Chat) ? [btn('Agent Zero', 'sm pur', () => { store.set('a0_classic', false); go('#/chat'); })] : []), ...chatId ? [btn('✎', 'sm dim', async () => { const v = prompt('Rename chat:', chatTitle); if (!v) return; await patch('/api/chats/' + chatId, { title: v }); chatTitle = v; setChatHeader(); refreshSide(); }),
   btn('🗑', 'sm bad', async () => { if (!confirm('Delete this chat for good?')) return; await del('/api/chats/' + chatId); newChat(); refreshSide(); })] : []]); }
@@ -1426,13 +1430,16 @@ async function showA0Chat(m) {
   box.appendChild(h('iframe', { id: 'a0frame', src: url, title: 'Agent Zero: chat with all its tools, projects and settings', allow: 'clipboard-read; clipboard-write; microphone' }));
 }
 async function showChat(arg) {
-  const m = await a0ChatInfo(), once = classicOnce; classicOnce = false;
-  if (!arg && !once && !a0Classic() && a0Usable(m)) return showA0Chat(m);
-  document.body.classList.remove('a0-chat');
   if (arg) {
+    document.body.classList.remove('a0-chat');
     const id = +arg;
     if (id !== chatId || !log.children.length) { const ok = await loadChat(id); if (!ok) { toast('That chat no longer exists', 1); newChat(); return; } }
-  } else if (!log.children.length) resetLog();
+  } else {
+    const m = await a0ChatInfo(), once = classicOnce; classicOnce = false;
+    if (!once && !a0Classic() && a0Usable(m)) return showA0Chat(m);
+    document.body.classList.remove('a0-chat');
+    if (!log.children.length) resetLog();
+  }
   setChatHeader(); setTimeout(() => { log.scrollTop = log.scrollHeight; }, 0);
 }
 function newChat(space) {

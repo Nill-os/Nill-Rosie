@@ -10,6 +10,7 @@ android/.gradle/
 android/app/build/
 android/build/
 android/local.properties
+desktop/target/
 android/app/src/main/assets/model-en-us/
 *.apk
 # local-only extras

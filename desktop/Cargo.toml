@@ -1,0 +1,20 @@
+[package]
+name = "rosie-desktop"
+version = "1.0.0"
+description = "Rosie AI Assistant - Desktop"
+authors = ["rosie"]
+edition = "2024"
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-shell = "2"
+serde = { version = "1", features = ["derive"] }
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
+opt-level = "s"

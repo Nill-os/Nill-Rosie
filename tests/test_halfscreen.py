@@ -9,7 +9,7 @@ def test_half_a_screen_gets_an_icon_rail_and_phones_keep_the_drawer():
     css = (STATIC / "app.css").read_text(encoding="utf-8")
     rail = css[css.index("@media (min-width:600px) and (max-width:899px)"):]
     assert "#app{grid-template-columns:60px 1fr}" in rail and "body.side-open #side{position:fixed" in rail
-    assert "#side{position:fixed;inset:0 auto 0 0;width:min(86vw,320px)" in css
+    assert "#side{position:fixed;inset:0 auto 0 0;width:min(86vw,300px)" in css
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     assert "title: label, 'aria-label': label" in js
 

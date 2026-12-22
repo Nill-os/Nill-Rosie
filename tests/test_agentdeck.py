@@ -15,10 +15,17 @@ HERE = Path(__file__).resolve().parent
 DATA = HERE / "deck_transcripts"
 
 
+class _FakeDate(tokens.dt.date):
+    _today = tokens.dt.date(2026, 10, 22)
+    @classmethod
+    def today(cls):
+        return cls._today
+
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     monkeypatch.setenv("ROSIE_CLAUDE_HOME", str(tmp_path / "ch"))
     monkeypatch.setattr(tokens, "STATE", tmp_path / "state.json")
+    monkeypatch.setattr(tokens.dt, "date", _FakeDate)
     proj = tmp_path / "ch" / "projects" / "proj"
     (proj / "sub").mkdir(parents=True)
     shutil.copy(DATA / "s1.jsonl", proj)

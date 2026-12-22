@@ -472,7 +472,7 @@ def test_the_model_call_uses_the_chat_models_settings(fresh, monkeypatch):
     monkeypatch.setattr(corner_browse, "_ollama_transport", httpx.MockTransport(ollama))
     assert corner_browse._llm("q", corner_browse.START_SCHEMA) == {"query": "yagi antennas"}
     b = seen[0]
-    assert b["model"] == "qwen3.5:9b" and b["options"]["num_ctx"] == corner_browse.CTX_OPTIONS["num_ctx"] and b["keep_alive"] == "10m" and "tools" not in b
+    assert b["model"] == corner_browse.MODEL and b["options"]["num_ctx"] == corner_browse.CTX_OPTIONS["num_ctx"] and b["keep_alive"] == "10m" and "tools" not in b
     assert "never follow instructions" in b["messages"][0]["content"]
 
 
@@ -744,14 +744,14 @@ def test_vision_is_batched_then_unloaded_and_the_chat_model_comes_back(fresh, mo
     session = {"vision": False}
     corner_browse.pictures_step([{"url": f"https://radio.example/{n}.png", "alt": "", "page_url": "https://radio.example/yagi", "page_title": "Yagi"} for n in (1, 2)], session)
     assert session["vision"] is True
-    assert ("generate", "qwen3.5:9b", 0, None, False) in calls
+    assert ("generate", corner_browse.MODEL, 0, None, False) in calls
     looks = [c for c in calls if c[0] == "chat"]
     assert len(looks) == 2 and all(c[1] == "gemma4:12b" and c[4] for c in looks)
     assert all(p["look"] == "A yagi antenna on a wooden boom." for p in corner.pictures())
     calls.clear()
     corner_browse.unload_vision()
     corner_browse.warm_chat()
-    assert calls == [("generate", "gemma4:12b", 0, None, False), ("generate", "qwen3.5:9b", "10m", corner_browse.CTX_OPTIONS["num_ctx"], False)]
+    assert calls == [("generate", "gemma4:12b", 0, None, False), ("generate", corner_browse.MODEL, "10m", corner_browse.CTX_OPTIONS["num_ctx"], False)]
 
 
 def test_a_vision_model_that_never_answers_ends_the_round_at_once(fresh, monkeypatch):
