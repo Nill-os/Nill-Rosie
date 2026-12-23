@@ -52,7 +52,15 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } },
   del(k) { try { localStorage.removeItem(k); } catch (e) { } },
 };
-function fmt(x) { return String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>').replace(/`([^`\n]+)`/g, '<code>$1</code>'); }
+function fmt(x) {
+  x = String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  x = x.replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>').replace(/`([^`\n]+)`/g, '<code>$1</code>');
+  x = x.replace(/^### (.+)$/gm, '<b style="font-size:1.05em">$1</b>');
+  x = x.replace(/^## (.+)$/gm, '<b style="font-size:1.15em;display:block;margin:8px 0 4px">$1</b>');
+  x = x.replace(/^# (.+)$/gm, '<b style="font-size:1.25em;display:block;margin:10px 0 4px">$1</b>');
+  x = x.replace(/^\[([^\]]+)\]\(([^)]+)\)/gm, '<a href="$2" target="_blank" rel="noopener" style="color:var(--acc)">$1</a>');
+  return x;
+}
 const mdNode = (t) => h('div', { class: 'md', html: fmt(t) });
 function todayISO() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 function toast(msg, bad) { const d = h('div', { class: bad ? 'bad' : '' }, msg); $('#toast').append(d); setTimeout(() => d.remove(), 3600); }
@@ -1379,7 +1387,7 @@ const BIG = [['What now?', () => whatnow()], ['Running late', () => send("I'm ru
 const talkChip = h('button', { type: 'button', id: 'talk', onclick: () => toggleTalk() }, '🗣 Talk');
 $('#btns').replaceChildren(...BIG.map(([l, f]) => h('button', { type: 'button', onclick: f }, l)), talkChip);
 const GREETING = "What can I help with?";
-function add(txt, cls) { const d = document.createElement('div'); d.className = 'm ' + cls; if (cls.includes('bot')) d.innerHTML = fmt(String(txt)); else d.textContent = txt; log.appendChild(d); log.scrollTop = log.scrollHeight; return d; }
+function add(txt, cls) { const d = document.createElement('div'); d.className = 'm ' + cls; if (cls.includes('bot')) d.innerHTML = fmt(String(txt)); else d.textContent = txt; log.appendChild(d); requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; }); return d; }
 function setChatHeader() { setHeader(chatTitle + (chatSpace ? '  [' + chatSpace + ']' : ''), [...(a0Usable(a0Chat) ? [btn('Agent Zero', 'sm pur', () => { store.set('a0_classic', false); go('#/chat'); })] : []), ...chatId ? [btn('✎', 'sm dim', async () => { const v = prompt('Rename chat:', chatTitle); if (!v) return; await patch('/api/chats/' + chatId, { title: v }); chatTitle = v; setChatHeader(); refreshSide(); }),
   btn('🗑', 'sm bad', async () => { if (!await confirm2('Delete this chat for good?')) return; await del('/api/chats/' + chatId); newChat(); refreshSide(); })] : []]); }
 function resetLog() { log.innerHTML = ''; add(GREETING, 'bot'); }
@@ -1399,7 +1407,7 @@ async function loadChat(id) {
   chatId = id; store.set('chat_id', id); chatTitle = d.title; chatSpace = d.space || null; log.innerHTML = '';
   if (!d.messages.length) add(GREETING, 'bot');
   d.messages.forEach((m) => add(m.text, m.role === 'user' ? 'me' : 'bot'));
-  log.scrollTop = log.scrollHeight; return true;
+  requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; }); return true;
 }
 let a0Chat = null, a0ChatAt = 0, classicOnce = false;
 const a0Classic = () => store.get('a0_classic', false) === true;
@@ -1459,11 +1467,11 @@ function replyExtras(r) {
 function dropExtras() { document.querySelectorAll('.chips,.react,.askcard').forEach((x) => x.remove()); }
 function suggestChips(list) {
   const d = h('div', { class: 'chips' }, ...list.map((s) => h('button', { type: 'button', class: 'chip', onclick: () => { dropExtras(); send(s); } }, s)));
-  log.appendChild(d); log.scrollTop = log.scrollHeight;
+  log.appendChild(d); requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; });
 }
 function askCard(a) {
   const d = h('div', { class: 'askcard' }, h('b', {}, a.question), h('div', { class: 'b' }, ...(a.options || []).map((o) => h('button', { type: 'button', onclick: () => { d.remove(); send(o); } }, o))));
-  log.appendChild(d); log.scrollTop = log.scrollHeight;
+  log.appendChild(d); requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; });
 }
 function reactBar() {
   if (!chatId) return;
@@ -1472,13 +1480,13 @@ function reactBar() {
     try { await api('/api/chats/' + cid + '/react', { value: v }); d.querySelectorAll('.rx').forEach((x) => x.classList.remove('on')); e.currentTarget.classList.add('on'); } catch (x) {}
   } }, label);
   const d = h('div', { class: 'react' }, mk(1, '\u{1F44D}', 'Good reply'), mk(-1, '\u{1F44E}', 'Bad reply'));
-  log.appendChild(d); log.scrollTop = log.scrollHeight;
+  log.appendChild(d); requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; });
 }
 function confirmBox(p) {
   const d = h('div', { class: 'conf' }, h('b', {}, 'Please confirm'), h('div', {}, p.summary), p.risk_text ? h('div', { class: 'muted' }, p.risk_text) : null, h('div', { class: 'b' },
     h('button', { class: 'yes', type: 'button', onclick: async () => { try { const r = await api('/api/confirm', { token: p.token }); d.remove(); add(r.status === 'done' ? '✅ Done.' : '⚠️ ' + (r.message || 'Failed'), 'bot'); } catch (e) { add('⚠️ Could not reach the server. The card is still here: try again.', 'bot'); } } }, 'Yes, do it'),
     h('button', { class: 'no', type: 'button', onclick: async () => { try { await api('/api/cancel', { token: p.token }); d.remove(); add('Cancelled. Nothing changed.', 'bot'); } catch (e) { add('⚠️ Could not reach the server. The card is still here: try again.', 'bot'); } } }, 'No')));
-  log.appendChild(d); log.scrollTop = log.scrollHeight;
+  log.appendChild(d); requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; });
 }
 async function send(text) {
   if (text.trim().startsWith('/')) return handleSlash(text.trim());
@@ -1655,8 +1663,16 @@ async function refreshBadges() {
 setInterval(() => { if (!document.hidden) refreshBadges(); }, 45000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshBadges(); });
 (async function init() {
-  $('#menu').onclick = () => document.body.classList.toggle('side-open');
+  $('#menu').onclick = () => {
+    if (window.innerWidth >= 900) {
+      document.body.classList.toggle('side-hidden');
+      store.set('side_hidden', document.body.classList.contains('side-hidden'));
+    } else {
+      document.body.classList.toggle('side-open');
+    }
+  };
   $('#scrim').onclick = () => document.body.classList.remove('side-open');
+  if (store.get('side_hidden')) document.body.classList.add('side-hidden');
   $('#newchat').onclick = () => newChat();
   renderNav('home');
   await refreshSide();

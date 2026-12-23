@@ -14,7 +14,9 @@ button{cursor:pointer}
 b,strong{color:#fff}
 code{background:var(--card2);color:var(--acc);padding:1px 6px;border-radius:6px;font-size:.9em;font-family:var(--mono);border:1px solid var(--line)}
 .muted{color:var(--mute)}
-#app{display:grid;grid-template-columns:var(--side) 1fr;height:100%}
+#app{display:grid;grid-template-columns:var(--side) 1fr;height:100%;transition:grid-template-columns .2s ease}
+body.side-hidden #app{grid-template-columns:0 1fr}
+body.side-hidden #side{display:none}
 
 #side{background:#1a1a1a;border-right:1px solid var(--border-panel);display:flex;flex-direction:column;min-height:0;overflow-y:auto}
 #side .brand{padding:16px 16px 12px;display:flex;align-items:center;gap:10px}
@@ -49,7 +51,7 @@ button.navhead:hover{color:var(--fg)}button.navhead .fold{margin-left:auto;font-
 
 #main{display:flex;flex-direction:column;min-width:0;min-height:0;height:100%}
 #top{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--border-panel);min-height:48px}
-#menu{display:none}
+#menu{display:inline-block;font-size:18px;cursor:pointer;color:var(--mute);flex:none}
 #ttl{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--fg);font-weight:600;font-size:calc(16px*var(--ts,1))}
 #needok{white-space:nowrap;font-weight:600}#needok[hidden]{display:none}
 #ttl::before{content:none}#ttl::after{content:none}

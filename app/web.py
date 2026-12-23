@@ -29,13 +29,45 @@ def _private_host(url: str) -> bool:
     return False
 
 
-def fetch_url(url: str, max_chars: int = 3500):
+def fetch_url(url: str, max_chars: int = 12000):
     if _private_host(url):
         return {"error": "That address is on this computer or the local network, so I will not open it."}
     r = scrape(url)
     if "error" in r:
         return {"error": r["error"]}
-    return {"url": r["url"], "status": r["status"], "text": _text(r["html"])[:min(int(max_chars), 6000)]}
+    return {"url": r["url"], "status": r["status"], "text": _text(r["html"])[:min(int(max_chars), 24000)]}
+
+
+def fetch_url_full(url: str):
+    if _private_host(url):
+        return {"error": "That address is on this computer or the local network, so I will not open it."}
+    r = scrape(url)
+    if "error" in r:
+        return {"error": r["error"]}
+    text = _text(r["html"])
+    return {"url": r["url"], "status": r["status"], "text": text, "chars": len(text)}
+
+
+def fetch_and_extract(url: str, question: str):
+    if _private_host(url):
+        return {"error": "That address is on this computer or the local network, so I will not open it."}
+    r = scrape(url)
+    if "error" in r:
+        return {"error": r["error"]}
+    text = _text(r["html"])
+    if len(text) < 500:
+        return {"url": r["url"], "status": r["status"], "text": text, "note": "Page was short enough to return in full."}
+    import subprocess
+    try:
+        result = subprocess.run(
+            ["lm", "ask", f"From this web page text, answer: {question}. Be specific and quote relevant parts.", "-"],
+            input=text[:60000], capture_output=True, text=True, timeout=30)
+        answer = result.stdout.strip()
+        if not answer:
+            return {"url": r["url"], "status": r["status"], "text": text[:12000], "note": "Local model did not answer; returning page text."}
+        return {"url": r["url"], "status": r["status"], "answer": answer, "page_chars": len(text)}
+    except Exception:
+        return {"url": r["url"], "status": r["status"], "text": text[:12000], "note": "Extraction failed; returning page text."}
 
 
 # board #800 owner-scrapling-for-all-agents
