@@ -134,8 +134,10 @@ class RouteHistory:
         if not scores:
             return None
         avgs = {bk: sum(v) / len(v) for bk, v in scores.items()}
+        if len(avgs) < 2:
+            return None
         best = min(avgs, key=avgs.get)
-        runner_up = min((v for k, v in avgs.items() if k != best), default=best)
+        runner_up = min(v for k, v in avgs.items() if k != best)
         if avgs[best] < runner_up * 0.7:
             return best
         return None
