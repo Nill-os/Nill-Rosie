@@ -401,7 +401,7 @@ html[data-theme="jetsons"] *{scrollbar-color:var(--line) transparent}
 
 /* board #819 owner-aurora-keep-colors */
 @font-face{font-family:"Space Grotesk";src:url(/vendor/fonts/space-grotesk.ttf) format("truetype");font-weight:300 700;font-style:normal;font-display:swap}
-html[data-theme="aurora"]{--bg:#0a0a0a;--card:rgba(255,255,255,.04);--card2:rgba(255,255,255,.06);--line:rgba(255,255,255,.08);--fg:#ececec;--mute:#959595;
+html[data-theme="aurora"]{--bg:#0a0a0a;--card:#141414;--card2:#1c1c1c;--chat-bg:#171717;--msg-bg:#2a2a2a;--msg-me:#323238;--line:rgba(255,255,255,.08);--fg:#ececec;--mute:#959595;
   --acc:#00F0FF;--pur:#C58AFF;--pur-fill:#9D00FF;--ok:#22E58A;--warn:#FFD23F;--bad:#FF6B84;--pink:#FF4FDA;--claude:#FF9A5A;
   --sans:"Space Grotesk",system-ui,-apple-system,"Segoe UI",sans-serif;
   --t0:calc(13px*var(--ts,1));--t1:calc(15px*var(--ts,1));--t2:calc(18px*var(--ts,1));--t3:calc(22px*var(--ts,1));--t4:calc(28px*var(--ts,1));--t5:calc(35px*var(--ts,1));
