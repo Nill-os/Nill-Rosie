@@ -176,7 +176,7 @@ async def require_login(request: Request, call_next):
         if owner:
             corner.owner_active(False)
     if not p.startswith("/api/"):
-        response.headers["Cache-Control"] = "no-cache"
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
     return response
 
 
