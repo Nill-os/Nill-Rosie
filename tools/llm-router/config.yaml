@@ -23,6 +23,9 @@ backends:
 routing:
   default_tier: auto
   token_threshold: 2000
+  kev_enabled: false
+  kev_url: "http://127.0.0.1:8009"
+  kev_confidence_threshold: 0.3
 
   light_keywords:
     - summarize

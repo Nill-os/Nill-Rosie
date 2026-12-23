@@ -2,7 +2,8 @@
 """LLM Router — routes requests to PC (Ollama 35B) or PS4 (GarlicLLM 9B).
 
 Smart routing: keyword classification, token-count heuristic, latency tracking,
-route history learning, load-aware dispatch, and automatic fallback.
+route history learning, Kev decision model tiebreaker, load-aware dispatch,
+and automatic fallback.
 """
 
 import asyncio
@@ -25,10 +26,14 @@ with open(CONFIG_PATH) as f:
 app = FastAPI(title="LLM Router")
 
 BACKENDS = {}
-STATS = {"requests": 0, "routed_pc": 0, "routed_ps4": 0, "fallbacks": 0, "started": time.time()}
+STATS = {"requests": 0, "routed_pc": 0, "routed_ps4": 0, "fallbacks": 0, "kev_calls": 0, "kev_decided": 0, "started": time.time()}
 
 TOKEN_THRESHOLD = CFG.get("routing", {}).get("token_threshold", 2000)
 HISTORY_MAX = 500
+
+KEV_URL = CFG.get("routing", {}).get("kev_url", "http://127.0.0.1:8009")
+KEV_ENABLED = CFG.get("routing", {}).get("kev_enabled", False)
+KEV_CONFIDENCE_THRESHOLD = CFG.get("routing", {}).get("kev_confidence_threshold", 0.3)
 
 
 class Backend:
@@ -154,7 +159,52 @@ def _extract_keywords(text: str) -> list[str]:
     return [kw for kw in LIGHT_KW + HEAVY_KW if kw in t]
 
 
-def classify_request(body: dict, headers: dict) -> str:
+KEV_QUESTION = {
+    "route": {
+        "type": "choice",
+        "instructions": (
+            "Which backend should handle this LLM request? "
+            "A powerful 35B model for complex tasks (debugging, code, analysis, security, multi-step reasoning) "
+            "or a fast 9B model for simple tasks (summarize, translate, format, extract, draft, short answers)."
+        ),
+        "criteria": {
+            "pc_heavy": "Complex: debugging, code writing, security review, architecture, multi-step analysis, long reasoning",
+            "ps4_light": "Simple: summarize, translate, rewrite, format, extract, classify, draft, short answer, one-liner",
+        },
+    }
+}
+
+
+async def _kev_classify(text: str) -> str | None:
+    if not KEV_ENABLED:
+        return None
+    STATS["kev_calls"] += 1
+    try:
+        async with httpx.AsyncClient(timeout=3) as client:
+            resp = await client.post(
+                f"{KEV_URL}/v1/systemone",
+                json={"state": f"User prompt: {text[:4000]}", "model": "kev-latest", "questions": KEV_QUESTION},
+            )
+        if resp.status_code != 200:
+            return None
+        data = resp.json()
+        answer = data.get("answers", {}).get("route", {})
+        confidence = answer.get("confidence", 0)
+        if confidence < KEV_CONFIDENCE_THRESHOLD:
+            return None
+        choice = answer.get("choice", "")
+        if choice == "pc_heavy":
+            STATS["kev_decided"] += 1
+            return "pc"
+        if choice == "ps4_light":
+            STATS["kev_decided"] += 1
+            return "ps4"
+    except Exception:
+        pass
+    return None
+
+
+async def classify_request(body: dict, headers: dict) -> str:
     forced = headers.get("x-task-tier", "").lower()
     if forced in ("pc", "heavy"):
         return "pc"
@@ -173,7 +223,7 @@ def classify_request(body: dict, headers: dict) -> str:
     tokens = _estimate_tokens(body)
     if tokens > TOKEN_THRESHOLD:
         heavy_score += 2
-    elif tokens < 200:
+    elif tokens < 20:
         light_score += 1
 
     keywords = _extract_keywords(text)
@@ -185,6 +235,10 @@ def classify_request(body: dict, headers: dict) -> str:
         return "ps4"
     if history_pick:
         return history_pick
+
+    kev_pick = await _kev_classify(text)
+    if kev_pick:
+        return kev_pick
     return "auto"
 
 
@@ -310,6 +364,7 @@ async def status():
         "routed": {"pc": STATS["routed_pc"], "ps4": STATS["routed_ps4"]},
         "fallbacks": STATS["fallbacks"],
         "history_records": len(HISTORY.records),
+        "kev": {"enabled": KEV_ENABLED, "calls": STATS["kev_calls"], "decided": STATS["kev_decided"]},
         "backends": {
             k: {
                 "name": b.name, "healthy": b.healthy, "busy": b.busy,
@@ -356,7 +411,7 @@ async def catch_all(path: str, request: Request):
             body = {}
 
     hdrs = dict(request.headers)
-    tier = classify_request(body, hdrs)
+    tier = await classify_request(body, hdrs)
 
     for b in BACKENDS.values():
         await b.check_health()
