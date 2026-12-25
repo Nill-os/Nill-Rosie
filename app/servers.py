@@ -27,6 +27,10 @@ PROGRAMS = {"pveproxy": "Proxmox", "immich": "Immich", "navidrome": "Navidrome",
             "plexmediaserver": "Plex", "smbd": "Files (SMB)", "sshd": "SSH", "nginx": "Web server", "caddy": "Web server",
             "homeassistant": "Home Assistant", "hass": "Home Assistant", "grafana": "Grafana", "portainer": "Portainer"}
 NOT_WEB = {22, 53, 445, 2049}
+ABOUT = {"immich": "photo library, the photo and picture server", "proxmox": "the server that runs the other machines", "navidrome": "music server",
+         "jellyfin": "movie and TV server", "plex": "movie and TV server", "vaultwarden": "password manager", "pi-hole": "DNS and ad blocker",
+         "ownfoil": "game library, not photos", "radicale": "calendar server", "joplin": "notes server", "samba": "shared files", "smb": "shared files"}
+FILLER = {"the", "a", "an", "my", "our", "server", "servers", "is", "are", "and", "or", "of", "address", "ip", "port", "link", "status", "right", "now", "up"}
 WEB_PATHS = {"pihole-ftl": "/admin/"}
 
 DISCOVER_SH = r"""
@@ -279,6 +283,16 @@ def tool(query: str = "") -> dict:
             rows.append({"machine": m["name"], "address": m["ip"], "port": s["port"], "service": label, "open": s.get("url") or s.get("hint", "")})
     for e in d["manual"]:
         rows.append({"machine": e["name"], "address": e["address"], "port": e.get("port"), "service": e["name"], "open": e.get("url", ""), "note": e.get("note", "")})
+    for r in rows:
+        about = next((v for k, v in ABOUT.items() if k in f"{r['service']} {r['machine'] if r['port'] != 22 else ''}".lower()), "")
+        if about:
+            r["what"] = about
     if q:
-        rows = [r for r in rows if q in json.dumps(r).lower()] or rows
-    return {"servers": rows[:60], "found_at": d.get("found_at"), "page": "Servers page in Rosie (#/servers)"}
+        wanted = [re.sub(r"s$", "", w) for w in re.findall(r"[\w.-]+", q) if w not in FILLER]
+        rows = [r for r in rows if q in json.dumps(r).lower()] or [r for r in rows if any(w in json.dumps(r).lower() for w in wanted)] or rows
+    rows = rows[:60]
+    with ThreadPoolExecutor(max_workers=16) as ex:
+        for r, ms in zip(rows, ex.map(lambda r: _up(r["address"], r["port"]) if r["address"] and r["port"] else None, rows)):
+            if r["port"]:
+                r["answering"] = ms is not None
+    return {"servers": rows, "answering_checked_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "list_found_at": d.get("found_at"), "page": "Servers page in Rosie (#/servers)"}

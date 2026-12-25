@@ -148,11 +148,15 @@ def preview(request: str) -> str:
 LOOKUP = "owner_lookup"
 OWN = re.compile(r"\b(?:my|mine|our|am i|do i|i have|have i|we)\b|\bdo you (?:remember|know)\b", re.I)
 CHANGES = re.compile(r"\W*(?:please |can you |could you )*(?:add|remind me to|set|create|move|delete|make|write|draft|book|cancel|plan)\b", re.I)
+HOSTS = r"proxmox|immich|navidrome|vaultwarden|pi-?hole|nas"
+LIVE = r"answering|responding|reachable|online|offline|running|working|up|down"
 LOOKUPS = (
     (r"\b(?:which|what|list|show|any|do i have|see)\b.*\breminders?\b", "list_reminders", None, ()),
     (r"\b(?:address|ip|port|link|url)\b.*\b(?:servers?|proxmox|immich|navidrome|vaultwarden|pi-?hole|nas)\b"
      r"|\b(?:servers?|proxmox|immich|navidrome|vaultwarden|pi-?hole|nas)\b.*\b(?:address|ip|port|link|url)\b|\b(?:which|what|list) servers\b",
      "my_servers", None, ()),
+    (rf"\b(?:servers?|{HOSTS})\b.*\b(?:{LIVE})\b|\b(?:{LIVE})\b.*\b(?:servers?|{HOSTS})\b", "my_servers", None, ()),
+    (r"\bwindows?\b.*\b(?:open|desktop|screen)\b|\bopen windows?\b|\b(?:apps?|programs?)\b.*\bopen\b.*\b(?:pc|computer|desktop|screen)\b", "open_windows", None, ()),
     (r"\bhow (?:many|much (?:space|storage))\b.*\b(?:photos?|pictures?|videos?|immich)\b", "immich_stats", None, ()),
     (r"\b(?:show|find|search)\b.*\b(?:photos?|pictures?) (?:of|from|with)\b", "immich_search", "query", ("immich_albums", "immich_album_photos", "immich_recent")),
     (r"\b(?:when am i|find (?:me )?a|any|have i)\b.*\bfree\b.*\b(?:slot|time|hours?|day|calendar)\b", "find_free_time", None, ("get_schedule",)),
@@ -163,6 +167,8 @@ LOOKUPS = (
 )
 
 
+PROJECTS = "/a0/usr/workdir/projects.promptinclude.md"
+LOOK_LINE = re.compile(r"^- Questions about (?:the |a )?([\w -]{3,40}): run `([^`\n]{3,400})`", re.M)
 PC = r"\b(?:pc|computer|laptop|machine|system)\b"
 PC_CHECKS = (
     (r"\b(?:memory|ram)\b", "free -h"),
@@ -170,6 +176,14 @@ PC_CHECKS = (
     (r"\b(?:cpu|processor|load)\b", "lscpu | head -20; uptime"),
     (r"\b(?:uptime|been (?:on|running))\b", "uptime"),
 )
+
+
+def project_looks() -> list[tuple[str, str]]:
+    try:
+        with open(PROJECTS, errors="replace") as f:
+            return LOOK_LINE.findall(f.read(20000))[:20]
+    except OSError:
+        return []
 
 
 def lookup(request: str) -> dict:
@@ -180,6 +194,10 @@ def lookup(request: str) -> dict:
         if re.search(pattern, text, re.I):
             call = {"tool_name": "rosie.call", "tool_args": {"tool": tool, "args": {word: text} if word else {}}}
             return {"tools": [tool, *others], "request": text, "call": json.dumps(call)}
+    for name, command in project_looks():
+        if re.search(rf"\b{re.escape(name)}s?\b", text, re.I):
+            call = {"tool_name": "code_execution_tool", "tool_args": {"runtime": "terminal", "session": 0, "reset": False, "code": command}}
+            return {"tools": ["code_execution"], "request": text, "call": json.dumps(call)}
     if re.search(PC, text, re.I) and re.search(r"\b(?:how|what|which|is|does)\b", text, re.I):
         for pattern, command in PC_CHECKS:
             if re.search(pattern, text, re.I):

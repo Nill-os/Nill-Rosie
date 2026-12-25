@@ -31,7 +31,8 @@ NO_SUCH_TOOL = re.compile(r"^Tool (\S+) not found")
 CODE_TOOLS = {"code_execution_tool", "code_execution_remote"}
 LOCAL = "the local model on this PC"
 RAN, MAX_RUN_NOTES = "rosie_told_to_run", 3
-CODE_FILES = (".py", ".rs", ".js", ".mjs", ".ts", ".sh", ".go", ".c", ".cpp", ".java", ".kt", ".rb", ".sql", ".scad")
+CODE_FILES = (".py", ".rs", ".js", ".mjs", ".ts", ".sh", ".go", ".c", ".cpp", ".java", ".kt", ".rb", ".sql", ".scad", ".ino", "platformio.ini")
+PLAIN_TEXT = (".md", ".txt", ".csv", ".tsv", ".ini", ".yaml", ".yml")
 UNMADE, MAX_UNMADE_NOTES = "rosie_told_to_make", 2
 MAKE = re.compile(r"\b(?:save|create|make|write|export|generate|build|produce|put|store)\b", re.I)
 FILE_NAME = re.compile(r"(?<![\w/.@-])([\w-][\w.-]*\.(?:step|stp|stl|3mf|glb|scad|dxf|xlsx|docx|pptx|pdf|csv|json|html|svg|png|jpg|md|txt|py|rs|sh|sql|wav|zip))\b", re.I)
@@ -380,6 +381,18 @@ def edited_not_run(items) -> list[str]:
     return list(dict.fromkeys(out))[:5]
 
 
+def compile_note(paths) -> str:
+    for p in paths:
+        folder = os.path.dirname(p)
+        for d in (folder, os.path.dirname(folder)):
+            if p.endswith(("platformio.ini", ".ino")) or os.path.isfile(os.path.join(d, "platformio.ini")):
+                root = d if os.path.isfile(os.path.join(d, "platformio.ini")) else folder
+                call = json.dumps({"tool_name": "code_execution_tool", "tool_args": {"runtime": "terminal", "session": 0, "reset": False, "code": f"pio run -d {root}"}})
+                return ("This is firmware, so compile it now. The code must be in src/main.cpp and start with #include <Arduino.h>. Don't upload or "
+                        f"flash it. Your next message must be this tool call:\n{call}\nFix every error and compile again until it says SUCCESS. ")
+    return ""
+
+
 def facts(answer: str, items) -> list[str]:
     out = [f"{p} does not exist: the answer says it was made. Make it there and run ls -l on it." for p in missing_files(answer)]
     if hands_it_back(answer, items):
@@ -401,6 +414,15 @@ def no_tool_note(items, wanted: str) -> str:
             f"must be a tool call, not a response. It looks like this:\n{call}\n"
             + ("That example is tested. Shapes start with their middle at 0,0,0; Pos(x, y, z) * shape moves one. " if part else "")
             + "Put the owner's own values, names and folder in it.")
+
+
+def text_file_note(unmade: list[str]) -> str:
+    if not unmade or not all(p.lower().endswith(PLAIN_TEXT) for p in unmade):
+        return ""
+    call = json.dumps({"tool_name": "text_editor", "tool_args": {"action": "write", "path": unmade[0], "content": "the whole finished text"}})
+    return ("This is a plain text file, so you write it yourself: no library or program does it for you. Read the files the owner named if you "
+            f"have not yet, then your next message must be this call, with the real finished text as the content:\n{call}\n"
+            "Then read the file back, and answer everything the owner asked from what it shows.")
 
 
 def not_looked_up(found, items) -> str:
@@ -489,7 +511,8 @@ class LocalLoop(Extension):
             loop.params_persistent[CHECKS] = n
             raise RepairableException(
                 f"Not done yet: you changed {', '.join(unrun)} and did not run anything after that, so you don't know that it works. "
-                "Run the tests in that folder now with code_execution_tool (if there are none, run the program itself). Read every failure, "
+                + (compile_note(unrun) or
+                "Run the tests in that folder now with code_execution_tool (if there are none, run the program itself). ") + "Read every failure, "
                 "open the test file to see what it expects, fix the code, and run them again until they pass. Never change a test to make "
                 "it pass. Then answer with only what the last run shows.")
         unmade = not_made(request)
@@ -499,9 +522,10 @@ class LocalLoop(Extension):
             loop.params_persistent[CHECKS] = n
             raise RepairableException(
                 f"Not done yet: the owner asked for {', '.join(unmade)} and it does not exist. Don't explain, offer or give up: try another "
-                "way yourself now. Read your program notes for the right Python and a working example, use another library if one is "
+                "way yourself now. " + (text_file_note(unmade) or
+                "Read your program notes for the right Python and a working example, use another library if one is "
                 "missing, run it, then run ls -l on the file. Then answer with only what the output shows."
-                + no_tool_note(items, " ".join(unmade)))
+                + no_tool_note(items, " ".join(unmade))))
         told = int(loop.params_persistent.get(SLIPS) or 0)
         measured = formula_slips(request, answer) + part_slips(answer, loop.params_persistent.get(PARTS))
         slips = measured + ([] if told else data_slips(request, answer, items))

@@ -405,8 +405,31 @@ def recipe_score(r: dict) -> float:
     return r["rating"] * math.log10(r["reviews"] + 10) if r["rating"] else 0.5
 
 
+LISTS = re.compile(r"/(?:collections?|categor(?:y|ies)|tags?|topics?|gallery|galleries|search|authors?|about)(?:/|$)", re.I)
+
+
+NOT_A_DISH = re.compile(r"recipes|ideas|guide|policy|privacy|terms|contact|about|disclos|subscribe|newsletter|cookbook|how-to|what-is|meal-plan|\\.(?:jpe?g|png|webp|gif|pdf)$")
+
+
+def recipe_links(page_html: str, url: str) -> list[str]:
+    host, out = urllib.parse.urlparse(url).netloc, []
+    for h in re.findall(r'(?i)<a\b[^>]*\bhref=["\']([^"\'#?]+)', page_html):
+        u = urllib.parse.urljoin(url, html.unescape(h))
+        p = urllib.parse.urlparse(u)
+        slug = p.path.rstrip("/").rsplit("/", 1)[-1].lower()
+        if p.scheme in ("http", "https") and p.netloc == host and not LISTS.search(p.path) and not NOT_A_DISH.search(slug) \
+                and slug.count("-") >= (1 if "recipe" in p.path.lower() else 2) and u.rstrip("/") != url.rstrip("/"):
+            out.append(u)
+    return list(dict.fromkeys(out))
+
+
 def find_recipe(query: str):
     from concurrent.futures import ThreadPoolExecutor
+    import diet
+    rules = diet.rules(diet.notes())
+    for_diet = bool(rules) and bool(diet.ASKS.search(query) or diet.rules(query))
+    if for_diet and diet.ASKS.search(query):
+        query = diet.words(query, rules)
     res = web_search(query if "recipe" in query.lower() else query + " recipe")
     if isinstance(res, dict):
         return res
@@ -416,14 +439,29 @@ def find_recipe(query: str):
     def one(u):
         r = scrape(u, timeout=15)
         try:
-            return parse_recipe(r["html"], r["url"]) if "html" in r else None
+            if "html" not in r:
+                return None
+            got = parse_recipe(r["html"], r["url"])
+            if not got:
+                more.append(recipe_links(r["html"], r["url"])[:4])
+            return got
         except Exception:
             return None
+    more: list = []
     with ThreadPoolExecutor(4) as ex:
         found = [r for r in ex.map(one, urls) if r]
+        if not found or for_diet and all(diet.conflicts(r["ingredients"], rules) for r in found):
+            inside = [u for group in list(more) for u in group][:8]
+            found += [r for r in ex.map(one, inside) if r]
     if not found:
         return {"error": "I could not read real recipe data from the top results. Say so plainly; do not invent amounts. You can fetch_url one of: " + ", ".join(urls[:3])}
     found.sort(key=recipe_score, reverse=True)
+    if for_diet:
+        found.sort(key=lambda r: len(diet.conflicts(r["ingredients"], rules)))
     best = found[0]
+    if rules:
+        against = diet.conflicts(best["ingredients"], rules)
+        best = {**best, "diet_rules": rules, "diet_conflicts": against or "none found in the ingredient list",
+                **({"diet_note": "Tell the owner which ingredients break a saved diet rule and what to swap them for."} if against else {})}
     return {"best": best, "others": [{"name": r["name"], "url": r["url"], "rating": r["rating"], "reviews": r["reviews"]} for r in found[1:3]],
             "note": "Ingredients and steps are copied from the page's own recipe data. Put the source URL in anything you save, and say in one line why this one."}

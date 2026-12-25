@@ -414,8 +414,9 @@ TOOLS = {
     "fetch_url": (web.fetch_url, "Read the text of a web page (up to ~12k chars; use fetch_url_full for the whole thing).", {"url": ("string", ""), "max_chars": ("integer", "optional, default 12000")}),
     "fetch_url_full": (web.fetch_url_full, "Read the FULL text of a web page with no truncation. Use when you need the complete content (long articles, docs, instructions).", {"url": ("string", "")}),
     "fetch_and_extract": (web.fetch_and_extract, "Fetch a web page and extract a specific answer from it. Best for 'what does this page say about X?' — reads the full page and uses the local model to find the answer.", {"url": ("string", ""), "question": ("string", "what to find or extract")}),
-    "my_servers": (lambda query="": __import__("servers").tool(query), "IP, port and link of the owner's servers and apps.",
+    "my_servers": (lambda query="": __import__("servers").tool(query), "IP, port and link of the owner's servers and apps, and whether each one answers right now.",
                    {"query": ("string", "optional name")}),
+    "open_windows": (lambda: __import__("open_windows").tool(), "How many windows are open on the owner's PC desktop right now, with the app and title of each one. Only looks.", {}),
     "move_task": (_move_task, "Move a task to another day. Pass the task id OR words from its title.",
                   {"task": ("string", "task id or words from its title"), "new_due": ("string", "e.g. tomorrow, friday, 2026-10-09")}),
 }
@@ -436,7 +437,7 @@ GROUPS = {n: "core" for n in ("what_now", "add_task", "list_tasks", "complete_ta
 GROUPS.update({n: "core_extra" for n in ("overdue_tasks", "find_task", "move_task", "forget", "lessons",
                                           "set_reminder", "list_reminders", "cancel_reminder", "wrap_up_day", "run_sync", "search_chats", "propose_task")})
 GROUPS.update({n: "calendar" for n in ("find_free_time", "search_events", "add_event", "move_event", "delete_event", "shift_day", "propose_event")})
-GROUPS.update({n: "pc" for n in ("run_command", "read_file", "write_file", "list_dir", "open_on_desktop")})
+GROUPS.update({n: "pc" for n in ("run_command", "read_file", "write_file", "list_dir", "open_on_desktop", "open_windows")})
 GROUPS.update({n: "web" for n in ("web_search", "fetch_url", "fetch_url_full", "fetch_and_extract", "get_weather", "find_recipe")})
 GROUPS.update({"space_weather": "radio", "internet_quality": "net"})
 GROUPS.update({"search_notes": "notes"})
@@ -720,7 +721,7 @@ def pick_skill(user_text: str, history: list[dict]) -> str:
 UNTRUSTED = {"app_use", "corner_memory", "find_skills", "selfdev_read", "selfdev_search", "find_recipe", "phone_notifications", "phone_screen_do", "phone_read_messages", "search_notes", "web_search", "fetch_url", "fetch_url_full", "fetch_and_extract", "search_email", "summarize_email", "draft_email_reply", "list_emails", "terminal_read"}
 UNTRUSTED |= {"board_read", "board_history", "plan_task", "check_work", "solve_hard_part", "find_known_fact", "mail_cleanup_preview"}
 UNTRUSTED |= {"run_team", "team_result"}
-UNTRUSTED |= {"queue_list"}
+UNTRUSTED |= {"queue_list", "open_windows"}
 GUARDED = {"schedule", "standing", "lessons", "remember", "forget", "memory_forget", "install_skill", "cancel_reminder", "selfdev_edit", "selfdev_write", "selfdev_agent", "selfdev_switch", "selfdev_rollback", "phone_screen_do", "phone_reply_notification", "phone_send_sms", "phone_call", "phone_keep_note", "build_tool", "run_user_tool", "run_command", "write_file", "open_on_desktop", "launch_agent", "terminal_start", "terminal_send", "terminal_stop", "run_team"}
 
 

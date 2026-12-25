@@ -11,6 +11,7 @@ import gmail
 import hub
 import inbox
 import mailwatch
+import plat
 import proposals
 import tasks
 import workflows
@@ -19,6 +20,7 @@ router = APIRouter()
 TIMEOUT = 4.0
 MAX_STUCK = 3
 ROWS = 8
+MAIL_STALE = dt.timedelta(hours=24)
 _running: dict[str, list] = {}
 _lock = threading.Lock()
 
@@ -69,9 +71,21 @@ def _reminders(now):
     return out
 
 
+def _mail_stale(now):
+    last = mailwatch.last_check()
+    if not last or not config.load().get("mail_on"):
+        return ""
+    t = dt.datetime.fromisoformat(last)
+    return f"{t:%B} {t.day}, {t.year}" if now.replace(tzinfo=None) - t > MAIL_STALE else ""
+
+
 def _mail(now):
     if not gmail.accounts():
         raise Unavailable("No Gmail account is connected.")
+    since = _mail_stale(now)
+    if since:
+        name = gmail.accounts()[0]["name"]
+        raise Unavailable(f"Mail was last checked on {since}. If the Gmail login expired, {plat.google_login(name)} to sign in again.")
     keep = ("account", "id", "sender_name", "subject", "summary", "link", "importance")
     reply = [{k: m.get(k, "") for k in keep} for m in mailwatch.list_items() if m["needs_reply"] and not m["suspicious"]]
     flagged = sum(1 for i in inbox.list_items(200) if i["kind"] == "mail" and not i["read"])

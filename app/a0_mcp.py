@@ -152,7 +152,8 @@ def run(name: str, args) -> str:
         if not a0.note_pending(result):
             actions.cancel(result["token"])
             own = (" To run a command, use your own terminal (code_execution_tool) instead: the owner's files are at /host/home there. "
-                   "Calling this again comes back not_done too.") if name in ("run_command", "term_run") else ""
+                   "Calling this again comes back not_done too.") if name in ("run_command", "term_run") else (
+                " To read a public web page, use your own scrapling tool instead; it needs no Yes.") if name in ("fetch_url", "fetch_url_full", "fetch_and_extract") else ""
             return json.dumps({"status": "not_done", "message": "This needs the owner's Yes, which only works when they ask through Rosie. "
                                "Tell them to ask Rosie for it." + own})
         return json.dumps({"status": "waiting_for_owner", "message": f"NOT done yet: '{result['summary']}' is waiting for the owner's Yes in Rosie. "

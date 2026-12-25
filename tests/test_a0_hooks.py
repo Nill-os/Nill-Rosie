@@ -50,6 +50,16 @@ def test_code_edited_after_the_last_run_counts_as_not_run(load):
     assert hk.edited_not_run([edit("/x/a.py", "read"), edit("/x/a.md"), edit("/x/b.py", content="error patching /x/b.py: old_text not found")]) == []
 
 
+def test_firmware_that_was_never_compiled_goes_back_with_the_compile_call(load, tmp_path):
+    hk, ini = load("tool_execute_before/_30_claude_check.py"), tmp_path / "platformio.ini"
+    ini.write_text("[env:x]")
+    hook = hk.LocalLoop(agent([item("user", "write a blink program"), edit(str(tmp_path / "src/main.cpp")), edit(str(ini))]))
+    with pytest.raises(Repairable) as e:
+        asyncio.run(hook.execute("response", {"text": "Done."}))
+    assert f"pio run -d {tmp_path}\"" in str(e.value) and "did not run anything" in str(e.value) and "the tests in that folder" not in str(e.value)
+    assert hk.compile_note(["/x/a.py"]) == ""
+
+
 def test_a_new_edit_after_a_test_run_goes_back_again(load):
     hk = load("tool_execute_before/_30_claude_check.py")
     items = [item("user", "fix the tests"), edit("/x/a.py")]
@@ -191,6 +201,18 @@ def test_a_missing_module_names_the_python_that_has_it(load, tmp_path):
     assert ph.other_python(said, f"{python} make.py", str(python)) == ""
     assert ph.other_python("ModuleNotFoundError: No module named 'nope'", "python3 make.py", str(python)) == ""
     assert ph.other_python("all good", "python3 make.py", str(python)) == ""
+
+
+def test_a_missing_text_file_gets_the_exact_write_call(load, monkeypatch, tmp_path):
+    hk = load("tool_execute_before/_30_claude_check.py")
+    monkeypatch.setattr(hk, "FILE_PATH", hk.re.compile(hk.re.escape(str(tmp_path)) + r"/[\w.-]+\w"))
+    want = f"Tailor {tmp_path}/resume.md to the job and save it as {tmp_path}/tailored.md."
+    (tmp_path / "resume.md").write_text("a")
+    loop = hk.LocalLoop(agent([item("user", want), item("code_exe", "No module named 'job_fit_tailor'", code="python3 x")]))
+    with pytest.raises(Repairable, match='"tool_name": "text_editor".*"action": "write".*tailored.md') as e:
+        asyncio.run(loop.execute("response", {"text": "The module is missing."}))
+    assert "right Python" not in str(e.value)
+    assert hk.text_file_note(["/x/a.md", "/x/a.stl"]) == "" and hk.text_file_note([]) == ""
 
 
 def test_a_file_the_owner_asked_for_must_exist(load, monkeypatch, tmp_path):
@@ -425,13 +447,30 @@ def test_a_wrong_part_goes_back_twice_then_is_shown_as_wrong(load):
     ("How many photos are in /host/home/Pictures of my trip?", None),
     ("Write a letter about what my schedule looks like", None),
     ("How is the weather?", None),
+    ("Are my photo server and my Proxmox server answering right now? Only check, do not change anything.", "my_servers"),
+    ("Is my Pi-hole up?", "my_servers"),
     ("How much memory does my PC have, and how much is available right now?", "code_execution"),
     ("How much free space is left on my PC's main disk?", "code_execution"),
     ("How much memory does a PC need for games?", None),
+    ("How many windows are open on my PC desktop right now?", "open_windows"),
+    ("Which programs do I have open on my computer?", "open_windows"),
+    ("How do I clean my car windows?", None),
+    ("Is my office open on Monday?", None),
 ])
 def test_questions_about_the_owners_data_name_the_right_tool(load, text, tool):
     found = load("message_loop_prompts_after/_80_data_preview.py").lookup(text)
     assert (found.get("tools") or [None])[0] == tool
+
+
+def test_a_project_note_can_name_the_command_that_answers(load, monkeypatch, tmp_path):
+    pv, f = load("message_loop_prompts_after/_80_data_preview.py"), tmp_path / "p.md"
+    f.write_text("- Badge app: `/x`\n- Questions about the date night: run `ls /plans`\n")
+    monkeypatch.setattr(pv, "PROJECTS", str(f))
+    found = pv.lookup("What are the ideas for our next date night? Only tell me.")
+    assert "ls /plans" in found["call"] and found["tools"] == ["code_execution"]
+    assert pv.lookup("Plan a date night for us") == {} and pv.lookup("What is our badge app?") == {}
+    monkeypatch.setattr(pv, "PROJECTS", str(tmp_path / "none"))
+    assert pv.lookup("What are the ideas for our next date night?") == {}
 
 
 def test_a_guess_about_the_owners_data_goes_back_once(load, monkeypatch):

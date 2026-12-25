@@ -105,6 +105,21 @@ def test_one_section_raising_and_one_hanging(quiet, monkeypatch):
         release.set()
 
 
+def test_mail_that_has_not_been_checked_for_a_day_is_an_error_not_an_empty_list(quiet, monkeypatch):
+    def checked(ago):
+        monkeypatch.setattr(mailwatch, "last_check", lambda: (NOW.replace(tzinfo=None) - ago).isoformat(timespec="seconds"))
+        return today.build()
+
+    config.save({**config.load(), "mail_on": True})
+    d = checked(dt.timedelta(days=31))
+    then = (NOW - dt.timedelta(days=31))
+    assert d["mail"] is None
+    assert f"last checked on {then:%B} {then.day}, {then.year}" in d["errors"]["mail"] and "main" in d["errors"]["mail"]
+    assert checked(dt.timedelta(hours=23))["mail"] == {"need_reply": [], "unread_flagged": 0, "last_check": mailwatch.last_check()}
+    config.save({**config.load(), "mail_on": False})
+    assert checked(dt.timedelta(days=31))["mail"] is not None
+
+
 def test_an_expired_login_and_no_mail_account_are_errors_not_empty(quiet, monkeypatch):
     def expired(day):
         raise gcal.LoginExpired("Google login expired.")

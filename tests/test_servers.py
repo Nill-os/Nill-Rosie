@@ -92,7 +92,9 @@ def test_rosie_can_answer_whats_the_ip_of(home):
     servers.discover()
     servers.add("Printer", "10.77.4.20", 631)
     rows = servers.tool("immich")["servers"]
-    assert rows == [{"machine": "photos", "address": "10.77.4.52", "port": 2283, "service": "Immich", "open": "http://10.77.4.52:2283/"}]
+    assert [{k: r[k] for k in ("machine", "address", "port", "service", "open")} for r in rows] == [
+        {"machine": "photos", "address": "10.77.4.52", "port": 2283, "service": "Immich", "open": "http://10.77.4.52:2283/"}]
+    assert "photo" in rows[0]["what"]
     assert len(servers.tool()["servers"]) == 6 and servers.tool("printer")["servers"][0]["address"] == "10.77.4.20"
 
 
@@ -112,3 +114,11 @@ def test_main_app_serves_no_docs_or_openapi_without_login():
     for path in ("/docs", "/redoc", "/openapi.json"):
         assert c.get(path).status_code in (401, 404), path
     print("PASS: main app hides docs and openapi")
+
+
+def test_the_tool_says_what_answers_now(home, monkeypatch):
+    servers.discover()
+    monkeypatch.setattr(servers, "_up", lambda ip, port: None if port == 2283 else 3)
+    rows = servers.tool("photo server and Proxmox")["servers"]
+    assert {r["service"]: r["answering"] for r in rows if r["service"] in ("Immich", "Proxmox")} == {"Immich": False, "Proxmox": True}
+    assert len(rows) < len(servers.tool()["servers"]) and servers.tool()["answering_checked_at"]
