@@ -497,7 +497,7 @@ def agents(procs, gpu):
     units = {u: cached(f"unit-{u}", 5, lambda u=u: _unit_pid(u + ".service", True)) or 0 for u in USER_UNITS}
     rosie_pids = tree(procs, rpid) + sum((tree(procs, units[u]) for u in ("assistant-dictation", "assistant-overlay") if units[u]), [])
     rosie = {"up": bool(health), "slot": (health or {}).get("slot"), "commit": (health or {}).get("commit"), "stopped": (OPS / "stopped").exists(),
-             "browsing": bool(cfg.get("corner_on")), "planning": bool(cfg.get("claude_planning")), "orchestrator": _orchestrator(),
+             "browsing": bool(cfg.get("corner_on")), "planning": bool(cfg.get("claude_planning")), "private_chat": bool(cfg.get("a0_private_chat")), "orchestrator": _orchestrator(),
              "brain": cfg.get("brain") or "", "model": cfg.get("chat_model") or "", "graph": cached("graph", 15, _graph_done),
              "plan": cached("plan", 10, lambda: json.loads(read(live_slot() / "data" / "claude_plan.json") or "{}")),
              "task": (tasks.get("rosie") or {}).get("task") or "", "seen": (tasks.get("rosie") or {}).get("seen") or 0, **group(procs, rosie_pids, gpu)}
@@ -711,5 +711,9 @@ def act(body: dict) -> dict:
             except (RuntimeError, OSError, subprocess.SubprocessError, IndexError):
                 line = ""
             return {"ok": True, "msg": "Planning is on. " + line if line else "Planning is on."}
+        if name == "private_chat":
+            _rosie_py(f"import config; c = config.load(); c['a0_private_chat'] = {on}; config.save(c)")
+            _rosie_py("import a0; a0.write_include()")
+            return {"ok": True, "msg": "Private chat: Claude won't see your conversations." if on else "Claude can plan and check for Agent Zero again."}
         return {"error": "Unknown switch."}
     return {"error": "Unknown action."}

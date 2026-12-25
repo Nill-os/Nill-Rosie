@@ -376,6 +376,10 @@ You answer the owner inside Rosie, their personal assistant on this PC. Talk as 
 """
 
 
+_PLANNING_LINE = '- PLANNING: the owner wants Claude to make plans. A turn may start with "[Plan from Claude ...]" (or from Groq or Gemini, free online models, while Claude is paused or not installed): present it in your own words and carry it out with Rosie\'s tools after they agree. For a planning request without one, call {"tool": "plan_with_claude", "args": {"request": "..."}}; if it says Claude can\'t be used now, plan yourself.'
+_PLANNING_PRIVATE = "- PLANNING: private chat mode is on. Plan with your own reasoning; Claude is not consulted in this mode."
+
+
 def include_text() -> str:
     import a0_mcp
     import memory
@@ -384,7 +388,10 @@ def include_text() -> str:
     import mind
     mem, work, learned = memory.core_block(), workflows.memfile_block(), mind.about_owner()
     notes = " ".join(str(config.load().get("owner_notes") or "").split())[:600]
-    out = (RULES + (f"\n# About the owner (their own words)\n{notes}\n" if notes else "") + "\n# Rosie's tools by group (details: rosie.tools)\n" + a0_mcp.index() + "\n")
+    rules = RULES
+    if config.load().get("a0_private_chat"):
+        rules = rules.replace(_PLANNING_LINE, _PLANNING_PRIVATE)
+    out = (rules + (f"\n# About the owner (their own words)\n{notes}\n" if notes else "") + "\n# Rosie's tools by group (details: rosie.tools)\n" + a0_mcp.index() + "\n")
     for head, body in (("\n# What Rosie knows about the owner\n", mem), ("\n# ", learned), ("\n# Working memory (current focus, waiting on, decisions)\n", work)):
         room = INCLUDE_CHARS - len(out) - len(head) - 1
         if body and room >= 120:
@@ -431,6 +438,8 @@ You are the owner's main agent for all tasks. Claude (their Claude Code) plans, 
 
 
 def claude_text() -> str:
+    if config.load().get("a0_private_chat"):
+        return ""
     return CLAUDE_RULES
 
 

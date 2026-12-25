@@ -34,6 +34,7 @@ DEFAULTS = {
     "gemini_api_key": "",
     "brain": "rosie",
     "a0_chat_ui": True,
+    "a0_private_chat": False,
     "a0_proxy_port": 8771,
     "write_target": "test",
     "test_calendar_id": None,

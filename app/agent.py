@@ -1532,7 +1532,7 @@ def _chat(history: list[dict], user_text: str, mode: str = "auto", voice: bool =
         untrusted = True
     if board:
         reading, untrusted = (reading + "\n\n" + board).strip(), True
-    if _reading is None and not voice and claude_plan.wants(user_text):
+    if _reading is None and not voice and not config.load().get("a0_private_chat") and claude_plan.wants(user_text):
         plan = claude_plan.plan(user_text, history)
         if plan:
             reading, untrusted = (reading + "\n\n" + plan).strip(), True

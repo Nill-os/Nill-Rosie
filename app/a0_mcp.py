@@ -46,8 +46,15 @@ def groups() -> dict:
     return out
 
 
+_PLAN_TOOLS = {"plan_with_claude", "verify_with_claude", "ask_claude_to_solve", "ask_other_ais"}
+
+
 def index() -> str:
-    return "\n".join(f"- {g}: {', '.join(names)}" for g, names in groups().items())
+    g = groups()
+    if _private():
+        g = {k: [n for n in v if n not in _PLAN_TOOLS] for k, v in g.items()}
+        g = {k: v for k, v in g.items() if v}
+    return "\n".join(f"- {g_name}: {', '.join(names)}" for g_name, names in g.items())
 
 
 def _signature(name) -> str:
@@ -194,7 +201,17 @@ class _Bearer:
         await self.app(scope, receive, send)
 
 
+_PRIVATE_SKIP = {"skip": "Private chat mode: Claude is not consulted."}
+
+
+def _private() -> bool:
+    import config
+    return bool(config.load().get("a0_private_chat"))
+
+
 def check(req: dict) -> dict:
+    if _private():
+        return _PRIVATE_SKIP
     import claude_plan
     request = str(req.get("request", ""))
     v = claude_plan.verify(request, str(req.get("answer", "")), str(req.get("evidence", "")))
@@ -208,17 +225,23 @@ def check(req: dict) -> dict:
 
 
 def plan(req: dict) -> dict:
+    if _private():
+        return _PRIVATE_SKIP
     import claude_plan
     return claude_plan.plan_for_agent(str(req.get("request", "")), str(req.get("found", ""))) or {"skip": claude_plan.why_not()}
 
 
 def solve(req: dict) -> dict:
+    if _private():
+        return _PRIVATE_SKIP
     import claude_plan
     s = claude_plan.solve(str(req.get("request", "")), str(req.get("found", "")), str(req.get("stuck_on", "")))
     return s or {"skip": claude_plan.why_not()}
 
 
 def write(req: dict) -> dict:
+    if _private():
+        return _PRIVATE_SKIP
     import claude_plan
     w = claude_plan.write(str(req.get("request", "")), str(req.get("material", "")), str(req.get("draft", "")), str(req.get("problems", "")))
     return w or {"skip": claude_plan.why_not()}

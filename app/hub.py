@@ -386,6 +386,7 @@ class Settings(BaseModel):
     brief_time: str | None = None
     brain: str | None = None
     a0_chat_ui: bool | None = None
+    a0_private_chat: bool | None = None
     claude_planning: bool | None = None
     orchestrator: bool | None = None
     owner_name: str | None = None
@@ -459,6 +460,8 @@ def settings_set(s: Settings):
         cfg["brain"] = s.brain
     if s.a0_chat_ui is not None:
         cfg["a0_chat_ui"] = bool(s.a0_chat_ui)
+    if s.a0_private_chat is not None:
+        cfg["a0_private_chat"] = bool(s.a0_private_chat)
     if s.claude_planning is not None:
         cfg["claude_planning"] = bool(s.claude_planning)
     if s.groq_api_key is not None:
