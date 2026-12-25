@@ -27,6 +27,7 @@ CONTAINER = None
 BUNDLE = Path(__file__).resolve().parent.parent / "skills"
 STATE = Path(__file__).resolve().parent.parent / "data" / "skill_sync.json"
 APPROVED = STATE.with_name("skill_sync_approved.json")
+LIBRARY = STATE.with_name("skill_library")
 MARK = ".mirrored-from"
 NO_SHARE = ".no-share"
 RENDER = "|r3"
@@ -114,6 +115,48 @@ def claude_skills() -> dict:
         n = _name(meta.get("name") or d.name)
         if n and n not in out:
             out[n] = {"dir": d, "text": text, "origin": f"claude:{d}"}
+    return out
+
+
+def library_skills() -> dict:
+    out = {}
+    for d in _skill_dirs(LIBRARY):
+        if (d / NO_SHARE).exists():
+            continue
+        try:
+            text = (d / "SKILL.md").read_text(errors="replace", encoding="utf-8")
+        except OSError:
+            continue
+        meta, _ = frontmatter(text)
+        if _name(meta.get("name") or d.name):
+            out[_name(meta.get("name") or d.name)] = {"dir": d, "text": text, "origin": f"library:{d.name}"}
+    return out
+
+
+def adopt() -> dict:
+    out = {"adopted": [], "kept": [], "errors": []}
+    with _lock:
+        testguard.check(LIBRARY)
+        LIBRARY.mkdir(parents=True, exist_ok=True)
+        have = library_skills()
+        for n, src in claude_skills().items():
+            if n in have or (LIBRARY / n).exists():
+                out["kept"].append(n)
+                continue
+            part = LIBRARY / f".{n}.part"
+            try:
+                shutil.rmtree(part, ignore_errors=True)
+                for rel, data in _files(src).items():
+                    f = part / rel
+                    f.parent.mkdir(parents=True, exist_ok=True)
+                    f.write_bytes(data)
+                    if os.access(src["dir"] / rel, os.X_OK):
+                        f.chmod(0o755)
+                part.rename(LIBRARY / n)
+                out["adopted"].append(n)
+            except OSError as e:
+                shutil.rmtree(part, ignore_errors=True)
+                out["errors"].append(f"{n}: {type(e).__name__}: {str(e)[:120]}")
     return out
 
 
@@ -325,9 +368,9 @@ def _state() -> dict:
 
 def sync() -> dict:
     with _lock:
-        have = {"claude": claude_skills(), "rosie": rosie_skills(), "agent-zero": a0_skills(), "bundle": bundle_skills()}
+        have = {"library": library_skills(), "claude": claude_skills(), "rosie": rosie_skills(), "agent-zero": a0_skills(), "bundle": bundle_skills()}
         everything: dict = {}
-        for agent in ("claude", "rosie", "agent-zero", "bundle"):
+        for agent in ("library", "claude", "rosie", "agent-zero", "bundle"):
             for n, src in have[agent].items():
                 everything.setdefault(n, {**src, "from": agent})
         a0_ok = a0_up() and _a0_dir().is_dir()
@@ -472,5 +515,7 @@ if __name__ == "__main__":
     import sys
     if len(sys.argv) in (3, 4) and sys.argv[1] == "approve":
         print(json.dumps(approve(sys.argv[2], sys.argv[3] if len(sys.argv) == 4 else ""), indent=1))
+    elif sys.argv[1:] == ["adopt"]:
+        print(json.dumps(adopt(), indent=1))
     else:
         print(json.dumps(sync(), indent=1, default=str))

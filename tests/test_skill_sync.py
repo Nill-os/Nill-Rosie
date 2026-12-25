@@ -231,3 +231,27 @@ def test_no_share_never_deletes_an_unmarked_folder(world):
     assert "Sam's own copy." in (ss.A0_SKILLS / "pack-dup" / "SKILL.md").read_text()
     assert (d / "SKILL.md").exists()
     print("PASS: unmarked folders survive no-share cleanup")
+
+
+def test_adopted_skills_survive_claude_leaving(world):
+    d = _skill(ss.CLAUDE_SKILLS, "prusa-xl", "Use for the printer.", "Slice it.", {"scripts/slice.sh": "echo hi"})
+    (d / "scripts" / "slice.sh").chmod(0o755)
+    ss.sync()
+    assert ss.adopt() == {"adopted": ["prusa-xl"], "kept": [], "errors": []}
+    assert os.access(ss.LIBRARY / "prusa-xl" / "scripts" / "slice.sh", os.X_OK)
+    shutil.rmtree(ss.CLAUDE)
+    out = ss.sync()
+    assert all(x.startswith("claude:") for x in out["removed"]) and "errors" not in out
+    assert (ss.A0_SKILLS / "prusa-xl" / "scripts" / "slice.sh").exists() and "Slice it." in skills.use_skill("prusa-xl")["instructions"]
+    assert not ss.CLAUDE.exists()
+
+
+def test_the_library_copy_wins_and_adopting_again_keeps_the_owners_edits(world):
+    _skill(ss.CLAUDE_SKILLS, "prusa-xl", body="Old way.")
+    ss.adopt()
+    f = ss.LIBRARY / "prusa-xl" / "SKILL.md"
+    f.write_text(f.read_text(encoding="utf-8").replace("Old way.", "My way."), encoding="utf-8")
+    assert ss.adopt()["kept"] == ["prusa-xl"]
+    ss.sync()
+    assert "My way." in (ss.A0_SKILLS / "prusa-xl" / "SKILL.md").read_text(encoding="utf-8")
+    assert "Old way." in (ss.CLAUDE_SKILLS / "prusa-xl" / "SKILL.md").read_text(encoding="utf-8")

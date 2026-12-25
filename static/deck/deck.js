@@ -132,7 +132,7 @@ function drawGlance(s) {
   const graphing = r.up && s.gpu && s.gpu.util > 25 && now - gl < 1800;  // board #823 why-graph-waits-busy-gpu
   rows.push(row('rosie', r.up ? (talking || graphing ? '' : 'idle') : 'off', 'Rosie', r.up ? `slot ${r.slot}` : 'down',
     !r.up ? (r.stopped ? 'Shut down' : 'Not answering') : talking ? 'Talking with you' : graphing ? `Adding to her memory graph (${r.graph.today} today, last ${ago(gl)})` : 'Idle',
-    '', [r.browsing ? 'Browsing when idle' : 'Browsing off', r.private_chat ? 'private chat' : (r.planning ? 'plans with Claude' : 'plans on her own'), r.orchestrator ? 'orchestrator on' : 'orchestrator off'].join(' · '),
+    '', [r.browsing ? 'Browsing when idle' : 'Browsing off', r.local_only ? 'local only' : (r.planning ? 'plans with Claude' : 'plans on her own'), r.orchestrator ? 'orchestrator on' : 'orchestrator off'].join(' · '),
     [['CPU', cpuOf(r)], ['RAM', bytes(r.rss)], ...vramOf(r)]));
   const o = a.ollama, gpuBusy = s.gpu && s.gpu.util > 25;
   rows.push(row('ollama', o.up ? (o.models.length && gpuBusy ? '' : 'idle') : 'off', 'Ollama', 'local models',
@@ -212,10 +212,10 @@ function drawAgents(s) {
     r.task ? h('div', { class: 'task' }, r.task) : null,
     metrics(r, [h('div', { class: 'metric' }, h('small', {}, 'Memory graph'), h('b', {}, r.graph ? `${num(r.graph.done)} (+${r.graph.today})` : '–'))]),
     h('div', { class: 'switches' }, sw('Browse when idle', r.browsing, 'browsing', 'Rosie reads the web on her own when you are away'),
-      sw('Plan with Claude', r.planning, 'planning', 'Planning requests go to Claude (falls back to Groq or Gemini if a free key is set, then her own model)'),
-      sw('Private chat', r.private_chat, 'private_chat', 'Your chats with Agent Zero stay private — Claude won\'t plan, check, or see them'),
-      r.orchestrator === null ? null : sw('Orchestrator', r.orchestrator, 'orchestrator', 'Claude plans and checks; Rosie and Agent Zero do the work')),
-    r.plan && r.plan.paused_until > Date.now() / 1000 ? h('div', { class: 'muted' }, `Claude planning paused until ${clock(r.plan.paused_until)}: ${r.plan.why}`) : null,
+      sw('Local only', r.local_only, 'local_only', 'Rosie and Agent Zero use the models on this PC and never start or contact an outside AI'),
+      r.local_only ? null : sw('Plan with Claude', r.planning, 'planning', 'Planning requests go to Claude (falls back to Groq or Gemini if a free key is set, then her own model)'),
+      r.orchestrator === null || r.local_only ? null : sw('Orchestrator', r.orchestrator, 'orchestrator', 'Claude plans and checks; Rosie and Agent Zero do the work')),
+    !r.local_only && r.plan && r.plan.paused_until > Date.now() / 1000 ? h('div', { class: 'muted' }, `Claude planning paused until ${clock(r.plan.paused_until)}: ${r.plan.why}`) : null,
     h('div', { class: 'row' }, h('button', { class: 'btn sm acc', onclick: () => act({ action: 'open', what: 'rosie' }) }, 'Open Rosie'),
       h('button', { class: 'btn sm', onclick: () => act({ action: 'power', op: 'start' }) }, 'Start all'),
       h('button', { class: 'btn sm bad', onclick: () => act({ action: 'power', op: 'stop' }, 'Shut down Rosie, Agent Zero, her memory graph and the AI models?') }, 'Shut down all')),

@@ -71,6 +71,9 @@ def _trim(s):
 def run_command(command: str, cwd: str = "~", timeout: int = 60):
     # board #760 why-own-process-group
     import plat
+    import local_only
+    if local_only.refuses(command):
+        return {"error": local_only.WHY}
     cwd = str(Path(cwd).expanduser())
     _log("run", {"command": command, "cwd": cwd})
     try:

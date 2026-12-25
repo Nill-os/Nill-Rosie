@@ -99,6 +99,9 @@ def make_snapshot(dest: Path, passfile: Path | None = None, data: Path | None = 
                 shutil.copy2(data / name, stage / "data" / name)
         if (data / "user_tools").is_dir():
             shutil.copytree(data / "user_tools", stage / "data" / "user_tools", ignore=shutil.ignore_patterns("site", "__pycache__"))
+        for name in ("skill_library", "saved_notes"):
+            if (data / name).is_dir():
+                shutil.copytree(data / name, stage / "data" / name)
         if vault.is_dir():
             shutil.copytree(vault, stage / "vault")
         (stage / "secrets").mkdir()

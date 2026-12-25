@@ -80,7 +80,7 @@ def adjusted_limit(kind, base):
 
 
 def _throttled(c, kind):
-    if kind == "peer_task":
+    if kind in ("peer_task", "peer_message", "app_use"):
         return False
     r = _rate(kind)
     if r is None or r >= LOW_RATE:
@@ -193,6 +193,22 @@ def _approve(pid, p):
         import peer_tasks
         try:
             result = peer_tasks.start(pl["pc"], pl.get("agent") or "", pl.get("id") or 0, pl["text"], "approved", pl.get("issue"), pl.get("repo") or "")
+        except ValueError as e:
+            with _db() as c:
+                c.execute("UPDATE proposals SET status='pending' WHERE id=?", (pid,))
+            return {"error": str(e)}
+    elif p["kind"] == "app_use":
+        import pc_apps
+        try:
+            result = pc_apps.approve(pl)
+        except ValueError as e:
+            with _db() as c:
+                c.execute("UPDATE proposals SET status='pending' WHERE id=?", (pid,))
+            return {"error": str(e)}
+    elif p["kind"] == "peer_message":
+        import peer_tasks
+        try:
+            result = peer_tasks.send(pl)
         except ValueError as e:
             with _db() as c:
                 c.execute("UPDATE proposals SET status='pending' WHERE id=?", (pid,))

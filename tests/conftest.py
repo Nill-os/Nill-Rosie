@@ -50,14 +50,15 @@ PATCHES = [("config", "PATH", "config.json"), ("tasks", "DB", "tasks.db"), ("lif
            ("a0", "INCLUDE_TOOLS", "rosie-tools.promptinclude.md"), ("a0", "INCLUDE_CLAUDE", "claude.promptinclude.md"),
            ("a0", "EXT_DIR", "a0-ext/python"), ("a0", "TURNS", "a0-turns"),
            ("a0_mcp", "AUDIT", "mcp_audit.log"), ("a0_api", "AUDIT", "mcp_audit.log"), ("paper", "DB", "paper.db"), ("paper", "DIR", "paper"), ("paper", "REDDIT_KEYS", "secrets/reddit.json"),
-           ("agentboard", "DB", "board.db"), ("agentboard", "OPS", "rosie-ops"), ("agentboard", "SESSIONS", "claude-sessions"), ("claude_plan", "STATE", "claude_plan.json"), ("model_scout", "STATE", "model_scout.json"), ("security_watch", "STATE", "security_watch.json"), ("security_watch", "PINS", "venv_pins.txt"), ("servers", "STATE", "servers.json"), ("tokens", "STATE", "token_report.json"), ("ctxsize", "LIVE_FILE", "live_model.json"), ("claude_plan", "WORKDIR", "claude_plan_cwd"), ("claude_plan", "VERIFY_LOG", "verify_log.jsonl"), ("skill_sync", "CLAUDE", "claude-home"), ("skill_sync", "CLAUDE_SKILLS", "claude-home/skills"), ("skill_sync", "A0_SKILLS", "a0-skills"), ("skill_sync", "STATE", "skill_sync.json"), ("skill_sync", "APPROVED", "skill_sync_approved.json"), ("hub", "ORCH", "claude-home/skills/orchestrate/state.json"),
+           ("agentboard", "DB", "board.db"), ("agentboard", "OPS", "rosie-ops"), ("agentboard", "SESSIONS", "claude-sessions"), ("claude_plan", "STATE", "claude_plan.json"), ("model_scout", "STATE", "model_scout.json"), ("security_watch", "STATE", "security_watch.json"), ("security_watch", "PINS", "venv_pins.txt"), ("servers", "STATE", "servers.json"), ("tokens", "STATE", "token_report.json"), ("ctxsize", "LIVE_FILE", "live_model.json"), ("claude_plan", "WORKDIR", "claude_plan_cwd"), ("claude_plan", "VERIFY_LOG", "verify_log.jsonl"), ("skill_sync", "CLAUDE", "claude-home"), ("skill_sync", "CLAUDE_SKILLS", "claude-home/skills"), ("skill_sync", "A0_SKILLS", "a0-skills"), ("skill_sync", "STATE", "skill_sync.json"), ("skill_sync", "LIBRARY", "skill_library"), ("claude_plan", "SAVED_NOTES", "saved_notes"), ("skill_sync", "APPROVED", "skill_sync_approved.json"), ("hub", "ORCH", "claude-home/skills/orchestrate/state.json"),
            ("server", "VECTOR_CHAT", "vector_chat.json"), ("server", "ICON", "icon.svg"), ("vector_pod", "DIR", "vector"), ("vector_pod", "CERT", "vector/cert.pem"), ("vector_pod", "KEY", "vector/key.pem"),
            ("vector_pod", "DOCS", "vector/jdocs.json"), ("vector_pod", "TOKEN", "vector/client_token"), ("vector_pod", "SSH_KEY", "vector/ssh_root_key"), ("vector_pod", "WIREPOD", "wire-pod"), ("vector_pod", "EP_CERT", "vector/ep.crt"), ("vector_pod", "EP_KEY", "vector/ep.key"), ("vector_pod", "HEY_ROSIE", "vector/hey_rosie_1-5.ppn"), ("vector_pod", "LAST_HEARD", "vector/last_heard.wav"),
            ("vector_pad", "SYS", "input"), ("vector_pad", "DEV", "dev-input"), ("schedules", "DB", "schedules.db"), ("standing", "DB", "standing.db")]
 PATCHES += [("health", "BACKUP_REPO_NAME", "secrets/backup_repo"), ("jobs", "FILE", "jobs.json"), ("health", "RESTARTS", "restart_seen.json")]
 ALWAYS = ("config", "tasks", "inbox", "chats", "memory", "lessons", "proposals", "skills", "pc_tools", "server",
           "briefs", "projects", "mailwatch", "mailorganize", "gcal", "gmail", "workflows", "corner_graph", "a0", "paper", "agentboard", "skill_sync", "vector_pod", "vector_pad", "lifequest", "board_link", "canvas", "schedules", "standing")
-ALWAYS += ("peer_tasks",)
+ALWAYS += ("peer_tasks", "pc_apps")
+PATCHES += [("pc_apps", "EXTRA", "pc_apps.json"), ("pc_apps", "SHOTS", "app-shots")]
 PATCHES += [("peer_tasks", "DIR", "peer_tasks"), ("peer_tasks", "RUNS", "peer_tasks/runs.json")]
 
 
@@ -178,3 +179,9 @@ class FakePhone:
 @pytest.fixture
 def fake_phone(monkeypatch):
     return FakePhone(monkeypatch)
+
+
+@pytest.fixture
+def outside_ai(isolated):
+    import config
+    config.save({**config.load(), "local_only": False})

@@ -13,6 +13,8 @@ import claude_plan
 import config
 import selfdev
 
+pytestmark = pytest.mark.usefixtures("outside_ai")
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -172,7 +174,6 @@ def test_the_wording_names_groq_and_gemini():
     assert "Claude is paused: " in js and "Claude Code is not installed: " in js
     deck = (ROOT / "static" / "deck" / "deck.js").read_text(encoding="utf-8")
     assert "falls back to Groq or Gemini" in deck
-    assert "paused or not installed" in (ROOT / "app" / "a0.py").read_text(encoding="utf-8")
 
 
 def test_the_deck_toggle_reports_the_real_target(monkeypatch):

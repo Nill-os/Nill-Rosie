@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 import config
+import local_only
 import pc_tools
 import policy
 
@@ -39,9 +40,13 @@ def which(binary: str):
     return shutil.which(binary, path=env()["PATH"])
 
 
+def templates() -> dict:
+    return {local_only.LOCAL_AGENT: local_only.LOCAL_TEMPLATE} if local_only.on() else config.load()["agents"]
+
+
 def agents_installed() -> list[dict]:
     out = []
-    for name, tpl in config.load()["agents"].items():
+    for name, tpl in templates().items():
         b = tpl.split()[0]
         out.append({"id": name, "installed": bool(which(b)), "path": which(b) or ""})
     return out
@@ -116,6 +121,8 @@ def start(command="", folder="~", kind="shell", agent="", name="", check_flags=T
     ensure_server()
     if check_flags and command and FORBIDDEN.search(command):
         raise ValueError("That command skips an agent's permission checks, which I won't do. Start it yourself in the Terminal page if you really want that.")
+    if local_only.refuses(command):
+        raise ValueError(local_only.WHY)
     cwd = _resolve_folder(folder)
     base = _slug(name or agent or "shell")
     existing = {s["name"] for s in list_sessions()}
@@ -138,7 +145,9 @@ def start(command="", folder="~", kind="shell", agent="", name="", check_flags=T
 
 
 def launch_agent(agent, task="", folder="~", name="", extra_env: dict | None = None):
-    tpls = config.load()["agents"]
+    tpls = templates()
+    if agent not in tpls and local_only.on():
+        raise ValueError(local_only.WHY + f" Use the agent '{local_only.LOCAL_AGENT}'.")
     if agent not in tpls:
         raise ValueError(f"Unknown agent '{agent}'. Available: {', '.join(tpls)}")
     tpl = tpls[agent]
@@ -169,6 +178,8 @@ def send(name, text, enter=True, user_confirmed=False) -> dict:
         return {"error": f"No session named '{name}'."}
     if FORBIDDEN.search(text):
         return {"error": "That text would skip an agent's permission checks; I won't send it."}
+    if local_only.refuses(text):
+        return {"error": local_only.WHY}
     _tmux("send-keys", "-t", name, "-l", "--", text)
     if enter:
         _tmux("send-keys", "-t", name, "Enter")

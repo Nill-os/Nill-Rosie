@@ -12,6 +12,8 @@ import peer_tasks
 import proposals
 from test_board_link import FakeIssue, ready
 
+pytestmark = pytest.mark.usefixtures("outside_ai")
+
 
 class FakeProc:
     pid = 4242
@@ -134,7 +136,7 @@ def test_the_inbox_page_can_list_allow_and_stop_a_linked_pc(tmp_path):
     c = TestClient(server.app)
     assert c.get("/api/peer_tasks").status_code in (401, 403)
     c.cookies.set("assistant_session", hmac.new(key.encode(), b"assistant-ok", hashlib.sha256).hexdigest())
-    assert set(c.get("/api/peer_tasks").json()) == {"runs", "trusted", "pcs"}
+    assert set(c.get("/api/peer_tasks").json()) == {"runs", "trusted", "pcs", "local_only"}
     assert c.post("/api/peer_tasks/trust", json={"pc": "laptop", "on": True}).json() == {"trusted": ["laptop"]}
     assert c.get("/api/peer_tasks").json()["pcs"] == ["laptop"]
     assert c.post("/api/peer_tasks/trust", json={"pc": "laptop", "on": False}).json() == {"trusted": []}

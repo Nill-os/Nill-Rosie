@@ -386,7 +386,7 @@ class Settings(BaseModel):
     brief_time: str | None = None
     brain: str | None = None
     a0_chat_ui: bool | None = None
-    a0_private_chat: bool | None = None
+    local_only: bool | None = None
     claude_planning: bool | None = None
     orchestrator: bool | None = None
     owner_name: str | None = None
@@ -460,8 +460,8 @@ def settings_set(s: Settings):
         cfg["brain"] = s.brain
     if s.a0_chat_ui is not None:
         cfg["a0_chat_ui"] = bool(s.a0_chat_ui)
-    if s.a0_private_chat is not None:
-        cfg["a0_private_chat"] = bool(s.a0_private_chat)
+    if s.local_only is not None:
+        cfg["local_only"] = bool(s.local_only)
     if s.claude_planning is not None:
         cfg["claude_planning"] = bool(s.claude_planning)
     if s.groq_api_key is not None:
@@ -1033,7 +1033,7 @@ class PeerTrust(BaseModel):
 @router.get("/api/peer_tasks")
 def peer_tasks_list():
     import peer_tasks
-    return {"runs": peer_tasks.listing(), "trusted": peer_tasks.trusted(), "pcs": peer_tasks.known_pcs()}
+    return {"runs": peer_tasks.listing(), "trusted": peer_tasks.trusted(), "pcs": peer_tasks.known_pcs(), "local_only": peer_tasks.local_only.on()}
 
 
 @router.get("/api/peer_tasks/{rid}")

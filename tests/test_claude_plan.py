@@ -9,6 +9,8 @@ import pytest
 import claude_plan
 import config
 
+pytestmark = pytest.mark.usefixtures("outside_ai")
+
 
 class FakeClaude:
     def __init__(self, monkeypatch):
@@ -106,7 +108,7 @@ def test_settings_switch_and_status(fake):
     assert hub.settings_set(hub.Settings(claude_planning=True))["planning"]["on"] is True
     import a0_mcp
     import agent
-    assert "plan_with_claude" in a0_mcp.groups()["plan"] and "plan" in agent.select_groups("plan my week", [], None, None)
+    assert "plan_task" in a0_mcp.groups()["plan"] and "plan" in agent.select_groups("plan my week", [], None, None)
 
 
 def test_the_local_stand_in_has_a_length_cap_and_a_cut_off_answer_is_none(monkeypatch):

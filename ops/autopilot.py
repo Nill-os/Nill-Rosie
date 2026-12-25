@@ -143,7 +143,17 @@ def audit():
         sh(["python3", str(SLOTS), "release"], timeout=60)
 
 
+def local_only() -> bool:
+    try:
+        return bool(json.loads((CHATS.parent / "config.json").read_text()).get("local_only", True))
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
 def run_audit(s, rows, st):
+    if local_only():
+        log("audit skipped: local only is on, so Claude is not started")
+        return
     active, idle = st["active"], st["inactive"]
     idle_path, active_path = Path(st["paths"][idle]), Path(st["paths"][active])
     ahead = st["heads"][idle] != st["heads"][active] and sh(["git", "-C", str(idle_path), "merge-base", "--is-ancestor", st["heads"][active], st["heads"][idle]]).returncode == 0

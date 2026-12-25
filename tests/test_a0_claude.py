@@ -15,12 +15,12 @@ def test_agent_zero_gets_the_plan_and_verify_rules_in_its_own_prompt_file(tmp_pa
     monkeypatch.setattr(a0, "tools_text", lambda: "tools")
     a0.write_include()
     text = (tmp_path / "claude.promptinclude.md").read_text(encoding="utf-8")
-    assert "plan_with_claude" in text and "ask_claude_to_solve" in text and "/host/home" in text and "until it passes" in text
+    assert "plan_task" in text and "solve_hard_part" in text and "/host/home" in text and "/a0/usr/scrapling-env/py" in text and "Claude" not in text
     assert "sort -h | head` shows the SMALLEST" in text and "never / " in text
     assert len(text) < 7000
 
 
-def test_verify_with_claude_answers_ok_problems_and_fix(monkeypatch):
+def test_check_work_answers_ok_problems_and_fix(monkeypatch):
     seen = {}
 
     def fake_ask(prompt, schema=None, timeout=0, system=None, free=True):
@@ -44,9 +44,9 @@ def test_verify_says_so_when_claude_cannot_be_used(monkeypatch):
 
 
 def test_both_tools_are_rosie_tools_in_the_plan_group_and_count_as_outside_text():
-    assert "verify_with_claude" in agent.TOOLS and agent.GROUPS["verify_with_claude"] == "plan"
-    assert "details" in agent.TOOLS["plan_with_claude"][2]
-    assert {"plan_with_claude", "verify_with_claude"} <= agent.UNTRUSTED
+    assert "check_work" in agent.TOOLS and agent.GROUPS["check_work"] == "plan"
+    assert "details" in agent.TOOLS["plan_task"][2]
+    assert {"plan_task", "check_work"} <= agent.UNTRUSTED
 
 
 def test_agent_deck_sections_can_be_reordered_and_the_board_is_back():
@@ -146,28 +146,28 @@ def test_after_a_second_miss_claude_takes_over_the_hard_part(ext, monkeypatch):
         run(ext, ag)
     with pytest.raises(Repairable) as e:
         run(ext, ag)
-    assert "Claude took over the hard part. Carry out exactly these steps now:\n1. Run `pytest -x tests/test_a.py`." in str(e.value)
+    assert "A separate careful pass worked out the hard part. Carry out exactly these steps now:\n1. Run `pytest -x tests/test_a.py`." in str(e.value)
     route, payload = calls[-1]
     assert route == "/solve" and "The fix is not applied yet." in payload["stuck_on"] and "107G" in payload["found"]
 
 
 def test_it_loops_until_the_check_passes(ext, monkeypatch):
-    verdicts = iter([{"ok": False, "problems": ["Not done."], "fix": "", "by": "claude"}, {"ok": True, "problems": [], "fix": "", "by": "claude"}])
+    verdicts = iter([{"ok": False, "problems": ["Not done."], "fix": "", "by": "claude"}, {"ok": True, "problems": [], "fix": "", "by": "rosie"}])
     routes(monkeypatch, ext, check=lambda p: next(verdicts))
     ag = a0_agent(DISK)
     with pytest.raises(Repairable):
         run(ext, ag)
-    assert run(ext, ag, "Pictures is 107 GB.") == "Pictures is 107 GB.\n\n(Checked by Claude.)"
+    assert run(ext, ag, "Pictures is 107 GB.") == "Pictures is 107 GB.\n\n(Checked by the local model on this PC.)"
 
 
 def test_after_the_last_check_the_answer_goes_out_marked_unverified(ext, monkeypatch):
-    routes(monkeypatch, ext, check={"ok": False, "problems": ["Models is not safe to delete."], "fix": "", "by": "claude"}, solve={"skip": "x"})
+    routes(monkeypatch, ext, check={"ok": False, "problems": ["Models is not safe to delete."], "fix": "", "by": "rosie"}, solve={"skip": "x"})
     ag = a0_agent(DISK)
     for _ in range(ext.MAX_CHECKS - 1):
         with pytest.raises(Repairable):
             run(ext, ag)
     out = run(ext, ag)
-    assert out.endswith("\n\n(Claude's check did not pass: Models is not safe to delete. Treat this answer as unverified.)")
+    assert out.endswith("\n\n(The check by the local model on this PC did not pass: Models is not safe to delete. Treat this answer as unverified.)")
     assert ag.loop_data.params_temporary["log_item_response"].content == out
 
 
@@ -192,21 +192,21 @@ def test_chat_spoken_turns_and_helpers_are_left_alone(ext, monkeypatch):
 
 
 def test_any_task_of_several_steps_gets_a_plan_once_and_is_checked(ext, monkeypatch):
-    calls = routes(monkeypatch, ext, plan={"plan": "1. Find the failing test.\n2. Fix it.", "by": "claude"},
-                   check={"ok": True, "problems": [], "fix": "", "by": "claude"})
+    calls = routes(monkeypatch, ext, plan={"plan": "1. Find the failing test.\n2. Fix it.", "by": "rosie"},
+                   check={"ok": True, "problems": [], "fix": "", "by": "rosie"})
     research = [item("user", "compare three Meshtastic radios for me"), item("mcp", "page 1", kvps={"tool": "web_search"}),
                 item("mcp", "page 2", kvps={"tool": "web_fetch"})]
     ag = a0_agent(research, iteration=2)
     run(ext, ag, tool="web_fetch")
     run(ext, ag, tool="web_fetch")
     assert [c[0] for c in calls] == ["/plan"] and "page 2" in calls[0][1]["found"]
-    assert ag.warnings[0].startswith("[Plan from Claude for this task. The owner already asked for it") and "2. Fix it." in ag.warnings[0]
-    assert run(ext, ag, "Here is the comparison.").endswith("(Checked by Claude.)")
+    assert ag.warnings[0].startswith("[Plan from the local model on this PC for this task. The owner already asked for it") and "2. Fix it." in ag.warnings[0]
+    assert run(ext, ag, "Here is the comparison.").endswith("(Checked by the local model on this PC.)")
 
 
 def test_no_plan_when_it_already_asked_claude_or_rosie_brought_one(ext, monkeypatch):
     monkeypatch.setattr(ext, "_post", lambda *a: pytest.fail("already planned"))
-    asked = [item("user", "plan my week"), item("mcp", "{}", kvps={"tool": "plan_with_claude"})]
+    asked = [item("user", "plan my week"), item("mcp", "{}", kvps={"tool": "plan_task"})]
     run(ext, a0_agent(asked, iteration=4), tool="get_schedule")
     brought = [item("user", "[Plan from Claude for this request.]\n1. x\n\nplan my week")]
     run(ext, a0_agent(brought, iteration=4), tool="get_schedule")
@@ -219,7 +219,7 @@ def test_rosie_pc_tools_count_as_work(ext):
     assert not ext.is_task([item("mcp", "", kvps={"tool_name": "rosie.call", "tool": "list_tasks"})], 1)
 
 
-def test_rosies_loop_routes_use_claude_and_say_why_when_nothing_can_help(monkeypatch):
+def test_rosies_loop_routes_use_claude_and_say_why_when_nothing_can_help(outside_ai, monkeypatch):
     monkeypatch.setattr(claude_plan, "verify", lambda r, a, e: {"ok": True, "problems": [], "fix": "", "by": "claude", "got": [r, a, e]})
     assert a0_mcp.check({"request": "q", "answer": "a", "evidence": "e"})["got"] == ["q", "a", "e"]
     monkeypatch.setattr(claude_plan, "plan_for_agent", lambda r, f: {"plan": f"plan {r} {f}", "by": "claude"})
@@ -230,7 +230,7 @@ def test_rosies_loop_routes_use_claude_and_say_why_when_nothing_can_help(monkeyp
     monkeypatch.setattr(claude_plan, "why_not", lambda: why)
     for name in ("verify", "plan_for_agent", "solve"):
         monkeypatch.setattr(claude_plan, name, lambda *a: None)
-    assert a0_mcp.check({}) == {"skip": why + " Rosie's own check could not run either."}
+    assert a0_mcp.check({}) == {"skip": why}
     assert a0_mcp.plan({}) == a0_mcp.solve({}) == {"skip": why}
 
 
@@ -297,7 +297,7 @@ def test_rosies_code_catches_wrong_sizes_keep_folders_and_broad_deletes():
     assert claude_plan.local_findings("rm -rf ~/.cache/huggingface/hub/models--x", "") == ([], [])
 
 
-def test_without_claude_rosie_checks_with_her_own_model_and_her_code_wins(monkeypatch):
+def test_without_claude_rosie_checks_with_her_own_model_and_her_code_wins(outside_ai, monkeypatch):
     monkeypatch.setattr(claude_plan, "available", lambda: False)
     monkeypatch.setattr(claude_plan, "why_not", lambda: "Claude is paused until 9:00 PM: Your Claude usage limit is reached.")
     seen = {}
@@ -309,7 +309,7 @@ def test_without_claude_rosie_checks_with_her_own_model_and_her_code_wins(monkey
     v = claude_plan.verify("clean my disk", WRONG, MEASURED)
     assert v["by"] == "rosie" and v["ok"] is False and "usage limit" in v["why"]
     assert any("Desktop is 8.0G" in p for p in v["problems"]) and "Rosie's code found" in seen["user"]
-    assert seen["schema"] == claude_plan.VERIFY_SCHEMA and "standing in for Claude" in seen["system"]
+    assert seen["schema"] == claude_plan.VERIFY_SCHEMA and claude_plan.LOCAL_NOTE in seen["system"]
     v = claude_plan.verify("clean my disk", "Pictures is 107G (`/host/home/Pictures`).", MEASURED)
     assert v["ok"] is True and v["by"] == "rosie"
     r = claude_plan.tool_verify("clean my disk", "done", MEASURED)
@@ -332,7 +332,7 @@ def test_claude_is_tried_first_and_says_it_checked(monkeypatch):
     assert claude_plan.verify("q", "a", "e")["by"] == "claude"
 
 
-def test_without_claude_agent_zero_gets_rosies_own_plan_marked_as_hers(monkeypatch):
+def test_without_claude_agent_zero_gets_rosies_own_plan_marked_as_hers(outside_ai, monkeypatch):
     monkeypatch.setattr(claude_plan, "enabled", lambda: True)
     monkeypatch.setattr(claude_plan, "available", lambda: False)
     monkeypatch.setattr(claude_plan, "context", lambda: "Next week: nothing fixed.")
@@ -341,21 +341,19 @@ def test_without_claude_agent_zero_gets_rosies_own_plan_marked_as_hers(monkeypat
     monkeypatch.setattr(claude_plan, "_local", lambda system, user, schema=None: seen.update(system=system, user=user) or "1. Run du.")
     r = claude_plan.tool_plan("clean my disk", details="107G Pictures")
     assert r == {"plan": "1. Run du.", "by": "rosie", "note": "Claude is paused until 9:00 PM: Your Claude usage limit is reached. "
-                 "This plan is from Rosie's local model: check it step by step as you go."}
+                 "Check it step by step as you go."}
     assert seen["system"] == claude_plan.RULES and "107G Pictures" in seen["user"]
 
 
 def test_the_chat_note_says_which_checker_ran(ext):
-    why = "Claude is paused until 9:00 PM: Your Claude usage limit is reached."
-    assert ext.verdict_note({"ok": True, "by": "rosie", "why": why}) == f"(Checked by Rosie's local model, not Claude. {why})"
-    assert ext.verdict_note({"ok": False, "by": "rosie", "why": why, "problems": ["Desktop is 77G."]}) == \
-        f"(Rosie's local check did not pass: Desktop is 77G. Treat this answer as unverified. {why})"
-    assert ext.verdict_note({"ok": True, "by": "claude"}) == "(Checked by Claude.)"
-    assert ext.verdict_note({"ok": True, "by": "groq"}) == "(Checked by Groq, a free online model, not Claude.)"
-    assert ext.verdict_note({"ok": False, "by": "gemini", "problems": ["x"]}).startswith("(Gemini's check did not pass")
+    assert ext.verdict_note({"ok": True, "by": "rosie"}) == "(Checked by the local model on this PC.)"
+    assert ext.verdict_note({"ok": False, "by": "rosie", "problems": ["Desktop is 77G."]}) == \
+        "(The check by the local model on this PC did not pass: Desktop is 77G. Treat this answer as unverified.)"
+    assert ext.verdict_note({"ok": True, "by": "claude"}) == "(Checked by Claude, an outside AI.)"
+    assert ext.verdict_note({"ok": False, "by": "gemini", "problems": ["x"]}).startswith("(The check by Gemini, an outside AI did not pass")
 
 
-def test_without_claude_agent_zero_still_gets_a_plan_and_a_solution_from_rosie(monkeypatch):
+def test_without_claude_agent_zero_still_gets_a_plan_and_a_solution_from_rosie(outside_ai, monkeypatch):
     monkeypatch.setattr(claude_plan, "available", lambda: False)
     monkeypatch.setattr(claude_plan, "context", lambda: "Next week: nothing fixed.")
     why = "Claude is paused until 9:00 PM: Your Claude usage limit is reached."
@@ -365,7 +363,7 @@ def test_without_claude_agent_zero_still_gets_a_plan_and_a_solution_from_rosie(m
     assert claude_plan.plan_for_agent("fix the build", "error: x") == {"plan": "1. Do it.", "by": "rosie", "why": why}
     assert claude_plan.solve("fix the build", "error: x", "the linker") == {"solution": "1. Do it.", "by": "rosie", "why": why}
     assert seen[1][0] == claude_plan.SOLVE_RULES and "the linker" in seen[1][1] and "error: x" in seen[1][1]
-    assert "Rosie's local model (Claude can't be used now)" in claude_plan.tool_solve("fix the build")["next"]
+    assert "Rosie's local model wrote this" in claude_plan.tool_solve("fix the build")["next"]
     monkeypatch.setattr(claude_plan, "_local", lambda *a: None)
     assert claude_plan.plan_for_agent("q") is None and claude_plan.solve("q") is None and "error" in claude_plan.tool_solve("q")
 
@@ -383,8 +381,8 @@ def test_with_claude_the_hard_part_and_the_plan_come_from_claude_without_secrets
     assert seen[1][1] is None and "Present it" not in seen[1][0]
 
 
-def test_agent_zero_can_ask_claude_to_solve_through_rosies_plan_group():
-    assert agent.GROUPS["ask_claude_to_solve"] == "plan" and "ask_claude_to_solve" in agent.UNTRUSTED
+def test_agent_zero_can_solve_hard_part_through_rosies_plan_group():
+    assert agent.GROUPS["solve_hard_part"] == "plan" and "solve_hard_part" in agent.UNTRUSTED
 
 
 def test_claude_sees_each_command_so_typed_in_output_is_not_evidence(ext, monkeypatch):
@@ -413,7 +411,7 @@ def test_what_an_answer_asks_the_owner_goes_to_the_other_ais_first_once_a_turn(e
     with pytest.raises(Repairable) as e:
         run(ext, ag, text=ASKS)
     msg = str(e.value)
-    assert "10.0.4.52:2283" in msg and "other AIs" in msg and "confirm it with a real command" in msg
+    assert "10.0.4.52:2283" in msg and "what is already known first" in msg and "confirm it with a real command" in msg
     assert "API key" not in msg and "NOT done" not in msg
     assert run(ext, ag, text=ASKS).startswith(ASKS)
     assert [c[1]["asked"] for c in calls] == [False, True]
@@ -494,10 +492,10 @@ def test_a_one_step_answer_to_a_real_request_is_checked_but_small_talk_is_not(ex
 
 def test_the_other_ais_lines_come_from_every_source_masked_and_claude_answers_from_them(tmp_path, monkeypatch):
     claude_plan._who.v = "claude"
-    mem = tmp_path / "proj" / "memory"
+    mem = tmp_path / "proj"
     mem.mkdir(parents=True)
     (mem / "homelab.md").write_text("Proxmox host 10.0.4.10, Immich LXC 10.0.4.52:2283\napi_key=" + FAKE_KEY + " immich\nunrelated\n")
-    monkeypatch.setattr(claude_plan, "CLAUDE_MEMORY", tmp_path)
+    monkeypatch.setattr(claude_plan, "SAVED_NOTES", tmp_path)
     stubs = {"mind": types.SimpleNamespace(recall=lambda q, k=10: [{"text": "Owner runs Immich on Proxmox", "when": "2026-10-01"},
                                                                     {"text": "Laundry", "when": "2026-10-02"}]),
              "agentboard_graph": types.SimpleNamespace(history=lambda q: {"posts": []}),
@@ -506,7 +504,7 @@ def test_the_other_ais_lines_come_from_every_source_masked_and_claude_answers_fr
     for name, mod in stubs.items():
         monkeypatch.setitem(sys.modules, name, mod)
     lines = claude_plan.team_notes(["What is the IP address of the owner's Proxmox Immich server?"])
-    assert any("10.0.4.52:2283" in x and "Claude Code memory homelab.md" in x for x in lines)
+    assert any("10.0.4.52:2283" in x and "saved note homelab.md" in x for x in lines)
     assert any("Rosie's memory" in x for x in lines) and not any("Laundry" in x or "unrelated" in x for x in lines)
     seen = {}
 
@@ -532,8 +530,8 @@ def test_rosies_check_route_asks_the_team_for_what_the_answer_asks_the_owner(mon
 
 
 def test_agent_zero_knows_to_ask_the_other_ais_and_to_use_its_own_terminal():
-    assert "ask_other_ais" in agent.TOOLS and agent.GROUPS["ask_other_ais"] == "plan" and "ask_other_ais" in agent.UNTRUSTED
-    assert "ask_other_ais" in a0.CLAUDE_RULES and "code_execution_tool" in a0.CLAUDE_RULES
+    assert "find_known_fact" in agent.TOOLS and agent.GROUPS["find_known_fact"] == "plan" and "find_known_fact" in agent.UNTRUSTED
+    assert "find_known_fact" in a0.WORK_RULES and "code_execution_tool" in a0.WORK_RULES
     assert "asks_owner" in claude_plan.VERIFY_SCHEMA["required"]
     src = Path(a0_mcp.__file__).read_text(encoding="utf-8")
     assert "use your own terminal (code_execution_tool)" in src and "a0.write_include()" in src
@@ -581,7 +579,7 @@ def test_a_writing_job_that_misses_is_written_by_claude_saved_and_sent(ext, monk
     ask = f"[Work job from Claude. Your job folder: {job}]\n\nWrite interview questions about the handheld into questions.md."
     out = run(ext, a0_agent([item("user", ask), item("text_editor", "questions.md 165 lines >>> 1 # Old draft")], iteration=4),
               "# Old draft\n1. Would you buy it?")
-    assert out.startswith("# Questions\n1. Tell me about the last time") and f"Written by Claude" in out and f"Saved to {target}" in out
+    assert out.startswith("# Questions\n1. Tell me about the last time") and "Rewritten by Claude, an outside AI" in out and f"Saved to {target}" in out
     assert (job / "questions.md").read_text(encoding="utf-8").startswith("# Questions")
     sent = calls[-1][1]
     assert calls[-1][0] == "/write" and "30-key keypad" in sent["material"] and "Old draft" in sent["draft"]
@@ -611,9 +609,9 @@ def test_claudes_text_is_saved_only_in_agent_zeros_own_job_files(ext, monkeypatc
     assert ext.save(str(root / "rosie.promptinclude.md"), "x") == "" and ext.save("/host/home/notes.md", "x") == ""
     assert ext.save(str(root / "jobs" / ".." / ".." / "escape.md"), "x") == "" and ext.save(str(root / "run.sh"), "x") == ""
     assert "Not saved: /host/home/a.md" in ext.written_note({"by": "claude", "path": "/host/home/a.md"}, "")
-    assert ext.written_note({"by": "groq"}, "").startswith("(Written by Groq")
-    assert ext.written_note({"by": "gemini"}, "").startswith("(Written by Gemini")
-    assert ext.written_note({"by": "rosie"}, "").startswith("(Written by Rosie's local model")
+    assert ext.written_note({"by": "groq"}, "").startswith("(Rewritten by Groq, an outside AI")
+    assert ext.written_note({"by": "gemini"}, "").startswith("(Rewritten by Gemini, an outside AI")
+    assert ext.written_note({"by": "rosie"}, "").startswith("(Rewritten by the local model on this PC")
 
 
 def test_claude_writes_the_text_with_the_material_and_rosies_model_stands_in(monkeypatch):
@@ -633,7 +631,7 @@ def test_claude_writes_the_text_with_the_material_and_rosies_model_stands_in(mon
     monkeypatch.setattr(claude_plan, "_local", lambda *a: {"text": "# Local", "path": ""})
     assert claude_plan.write("write questions")["by"] == "rosie"
     assert a0_mcp.write({"request": "r"})["text"] == "# Local"
-    assert "writing" in claude_plan.VERIFY_SCHEMA["required"] and "WRITING JOBS" in a0.CLAUDE_RULES
+    assert "writing" in claude_plan.VERIFY_SCHEMA["required"] and "WRITING JOBS" in a0.WORK_RULES
 
 
 def test_claude_sees_what_its_own_file_and_browser_tools_returned_but_not_its_thoughts(ext):
@@ -776,4 +774,4 @@ def test_verify_leaves_a_trace_of_who_checked(monkeypatch, tmp_path):
     monkeypatch.setattr(claude_plan, "ask", lambda *a, **k: {"ok": False, "problems": ["x", "y"], "fix": "f"})
     claude_plan.verify("audit my PC", "done", "out")
     row = json.loads((tmp_path / "verify_log.jsonl").read_text().splitlines()[0])
-    assert row["by"] == "claude" and row["ok"] is False and row["problems"] == 2 and row["request"] == "audit my PC"
+    assert row["by"] == "claude" and row["ok"] is False and row["problems"] == 2 and row["chars"] == len("audit my PC") and "request" not in row

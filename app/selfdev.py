@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 import actions
+import local_only
 
 OPS = Path(os.environ.get("ROSIE_OPS_DIR") or Path.home() / "rosie-ops")
 ALLOWED_TOP = {"app", "static", "tests", "docs", "android", "README.md", "requirements.txt", "requirements-test.txt"}
@@ -185,7 +186,7 @@ def code_with_agent(task):
     import agentboard
     import terminals
     try:
-        return terminals.launch_agent("claude", f"{task}\n\nRules: work only inside this folder; do not touch data/, secrets/, vault/, ops/ or start.sh; keep the tests passing (python -m pytest).",
+        return terminals.launch_agent(local_only.LOCAL_AGENT if local_only.on() else "claude", f"{task}\n\nRules: work only inside this folder; do not touch data/, secrets/, vault/, ops/ or start.sh; keep the tests passing (python -m pytest).",
                                       str(idle), extra_env={"ROSIE_AGENT": agentboard.brain()})
     except (ValueError, RuntimeError) as e:
         return {"error": str(e)}
@@ -220,9 +221,10 @@ def plan_code(request):
         files = subprocess.run(["git", "-C", str(idle), "ls-files", "app", "static", "tests"], capture_output=True, text=True, timeout=20).stdout
     except (RuntimeError, OSError, subprocess.SubprocessError):
         files = ""
-    text = claude_plan.ask("Write a short coding plan Rosie can follow with find-and-replace edits: which files, "
+    prompt = ( "Write a short coding plan Rosie can follow with find-and-replace edits: which files, "
                            "what to change in each (name functions), which test to add, under 350 words.\n\nFiles:\n" + files[:6000]
-                           + "\n\nThe owner's request: " + claude_plan._clean(request, 3000), system=CODE_RULES, free=True)
+                           + "\n\nThe owner's request: " + claude_plan._clean(request, 3000))
+    text = claude_plan.ask(prompt, system=CODE_RULES, free=True) or claude_plan._local(CODE_RULES, prompt)
     return {"plan": text} if text else {"error": claude_plan.status()["line"] + " Plan it yourself, keep it small."}
 
 
@@ -237,9 +239,10 @@ def review(request=""):
         return {"error": "There are no changes to check."}
     schema = {"type": "object", "properties": {"ok": {"type": "boolean"}, "fixes": {"type": "array", "items": {"type": "string"}},
                                                  "summary": {"type": "string"}}, "required": ["ok", "fixes", "summary"]}
-    out = claude_plan.ask("Check this change. ok=true only if it does what was asked, keeps the existing behavior, "
+    prompt = ("Check this change. ok=true only if it does what was asked, keeps the existing behavior, "
                           "has a test, and has no bug you can point to. List each needed fix as one concrete instruction.\n\n"
-                          f"The owner's request: {str(request)[:2000]}\n\nThe change:\n{patch}", schema=schema, system=CODE_RULES, free=False)
+                          f"The owner's request: {str(request)[:2000]}\n\nThe change:\n{patch}")
+    out = claude_plan.ask(prompt, schema=schema, system=CODE_RULES, free=False) or claude_plan._local(CODE_RULES, prompt, schema)
     if not out:
         return {"error": claude_plan.status()["line"] + " Run the full check (selfdev_stage) and show the owner the diff instead."}
     if "[TRUNCATED" in patch[-60:]:

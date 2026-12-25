@@ -24,12 +24,13 @@ OUT_KINDS = ("doing", "done", "blocked", "note", "task")
 TRUSTED = ("OWNER", "COLLABORATOR", "MEMBER")  # board #714 safety-trusted-writers
 MARK = re.compile(r"<!-- rosie-board (\{.*?\}) -->", re.S)
 OUTBOX = re.compile(r"<!-- rosie-board-outbox (\{.*?\}) -->", re.S)
+SENDERS = ("owner", "rosie", "agent-zero")
 KEEP = 40
 MAX_BODY = 60000
 FIND_EVERY_S = 600
 NAME = re.compile(r"[^a-z0-9-]+")
 REQUEST = agentboard.PEER_REQUEST
-TRUSTED_RUN = "Task from the other PC's Claude. Rosie's own Claude worker runs it because the owner allows that PC; leave it alone: "
+TRUSTED_RUN = "Task from the other PC's Claude. It runs on this PC only after the owner says yes; leave it alone: "
 status = {"on": False, "last": "", "error": "", "sent": 0, "received": 0}
 _token = {"value": "", "t": 0.0}
 
@@ -97,6 +98,9 @@ def _deliver(meta: dict, mine: str) -> bool:
     if not res.get("ok"):
         return False
     agentboard.checkin(agent=agent, task=meta["text"] if kind == "doing" else None)
+    if meta["kind"] == "note" and meta["to"].lower().strip().endswith("@" + mine):
+        import inbox
+        inbox.add("system", f"Message from {agent}", meta["text"][:600], "#/inbox", key=f"peer:{pc}:{meta['id']}")
     return True
 
 
@@ -122,10 +126,10 @@ def parse(body: str) -> dict | None:
 
 
 def outgoing(p: dict) -> bool:
-    if not agentboard.CLAUDE_RE.fullmatch(p["agent"] or "") or p["kind"] not in OUT_KINDS:
+    agent = p["agent"] or ""
+    if p["kind"] not in OUT_KINDS or not (agentboard.CLAUDE_RE.fullmatch(agent) or agent in SENDERS):
         return False
-    to = p.get("to_agent") or ""
-    return p["kind"] in ("doing", "done", "blocked") or to in ("", "all") or "@" in to
+    return bool(agentboard.PEER_TO.fullmatch(p.get("to_agent") or ""))
 
 
 def incoming(meta: dict, mine: str) -> tuple | None:
@@ -236,6 +240,13 @@ def github_sync(s: dict, client=None) -> dict:
                 else:
                     st["peers"][pc] = c["id"]
             st["found_t"] = time.time()
+        if any(not outgoing(p) for p in st.get("keep") or []):
+            if st.get("outbox"):
+                r = client.delete(f"{base}/comments/{st['outbox']}")
+                if r.status_code != 404:
+                    r.raise_for_status()
+            st["outbox"], st["keep"] = None, []
+            _save(st, "github")
         new = []
         for p in _after(int(st.get("out") or 0)):
             if outgoing(p):
@@ -324,7 +335,8 @@ def folder_sync(s: dict) -> dict:
     cutoff = time.time() - KEEP_DAYS * 86400
     for f in mine.glob("*.json") if mine.exists() else []:
         try:
-            if f.stat().st_mtime < cutoff:
+            old = _read_post(f)
+            if f.stat().st_mtime < cutoff or (old and not outgoing({**old, "to_agent": old["to"]})):
                 f.unlink()
         except OSError:
             pass

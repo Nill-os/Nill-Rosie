@@ -13,7 +13,7 @@ TIMEOUT_S = 900  # board #703 why-timeout-claude-300s
 EVIDENCE_CHARS, ITEM_CHARS, CODE_CHARS, REQUEST_CHARS = 9000, 1500, 600, 2000
 SETTINGS = "/a0/usr/settings.json"
 PC_TOOLS = {"run_command", "read_file", "write_file", "list_dir", "term_run", "term_read"}
-CLAUDE_TOOLS = {"plan_with_claude", "verify_with_claude", "ask_claude_to_solve"}
+PLAN_TOOLS = {"plan_task", "check_work", "solve_hard_part"}
 PLANNED, CHECKS, ASKED = "rosie_planned", "rosie_checks", "rosie_asked_team"
 SAME_RESULTS = 3
 STUCK_MARK = "Calling it again won't change that"
@@ -27,12 +27,7 @@ MATERIAL_CHARS, FILE_CHARS = 40000, 20000
 ERROR_LINE = re.compile(r"^[^\w\n]*(\w*(?:Error|Exception)\b.*|.*: (?:command not found|No such file or directory|Permission denied)|.*no CLI client connected.*)$", re.M)
 NO_SUCH_TOOL = re.compile(r"^Tool (\S+) not found")
 CODE_TOOLS = {"code_execution_tool", "code_execution_remote"}
-WRITERS = {"claude": "Claude", "groq": "Groq, a free online model", "gemini": "Gemini, a free online model"}
-FREE = {"groq": "Groq", "gemini": "Gemini"}
-
-
-def writer(by) -> str:
-    return WRITERS.get(by) or "Rosie's local model"
+LOCAL = "the local model on this PC"
 
 
 def _rosie(route: str) -> tuple[str, str]:
@@ -149,28 +144,23 @@ def team_note(answers: list) -> str:
     for a in answers:
         q = str(a.get("question") or "").strip()
         if a.get("known") and str(a.get("answer") or "").strip():
-            lines.append(f"- {q} -> {a['answer']} (from {a.get('source') or 'another AI'}; confirm it with a real command)")
+            lines.append(f"- {q} -> {a['answer']} (from {a.get('source') or 'their notes'}; confirm it with a real command)")
         elif str(a.get("how_to_find") or "").strip() and "ask the owner" not in str(a["how_to_find"]).lower():
             lines.append(f"- {q} -> nobody knew; find it out: {a['how_to_find']}")
     return "\n".join(lines)
 
 
-def checker(v: dict) -> str:
-    by = v.get("by", "claude")
-    return "Claude" if by == "claude" else ("Rosie's local checker" if by not in WRITERS else WRITERS[by])
+def label(by) -> str:
+    return LOCAL if by in ("rosie", "code", None, "") else f"{str(by).capitalize()}, an outside AI"
 
 
 def verdict_note(v: dict) -> str:
     if v.get("skip"):
         return f"(Not checked: {v['skip']})"
-    why = f" {v['why']}" if v.get("by") == "rosie" and v.get("why") else ""
     if v.get("ok"):
-        if checker(v) == "Claude":
-            return "(Checked by Claude.)"
-        return f"(Checked by {checker(v)}, not Claude.)" if v.get("by") in FREE else f"(Checked by Rosie's local model, not Claude.{why})"
+        return f"(Checked by {label(v.get('by'))}.)"
     problems = "; ".join(str(p).rstrip(". ") for p in (v.get("problems") or [])[:5]) or "it could not confirm this from the evidence"
-    label = "Claude's check" if checker(v) == "Claude" else (f"{FREE[v['by']]}'s check" if v.get("by") in FREE else "Rosie's local check")
-    return f"({label} did not pass: {problems}. Treat this answer as unverified.{why})"
+    return f"(The check by {label(v.get('by'))} did not pass: {problems}. Treat this answer as unverified.)"
 
 
 def material(logs) -> str:
@@ -223,13 +213,10 @@ def save(path: str, text: str) -> str:
 
 def written_note(w: dict, saved: str) -> str:
     where = f" Saved to {saved}." if saved else (f" Not saved: {w['path']} is outside Agent Zero's job files." if w.get("path") else "")
-    if w.get("by") == "claude":
-        return f"(Written by Claude: Agent Zero's draft did not pass the check.{where})"
-    why = f" {w['why']}" if w.get("why") else ""
-    return f"(Written by {writer(w.get('by'))} because Claude can't be used now; not checked.{why}{where})"
+    return f"(Rewritten by {label(w.get('by'))} because the first draft did not pass the check; the rewrite is not checked.{where})"
 
 
-class ClaudeLoop(Extension):
+class LocalLoop(Extension):
     async def execute(self, tool_name: str = "", tool_args: dict | None = None, **kwargs):
         if not self.agent:
             return
@@ -257,22 +244,21 @@ class ClaudeLoop(Extension):
                 raise RepairableException(
                     f"Your last {SAME_RESULTS} terminal runs all ended with the same error:\n{same}\n{STUCK_MARK}: running the same idea "
                     "again won't change it. Change approach: read the error, use the tool made for the job (memory_load for your memory, "
-                    "rosie.call for Rosie's tools; Agent Zero's own code can't be imported in your terminal), or ask_claude_to_solve.")
+                    "rosie.call for Rosie's tools; Agent Zero's own code can't be imported in your terminal), or solve_hard_part.")
             raise RepairableException(
                 f"Your last {SAME_RESULTS} calls of this tool all returned the same thing:\n{same}\n{STUCK_MARK}. "
-                "Change approach: another tool (your own terminal for commands), ask_other_ais for a fact you lack, or ask_claude_to_solve.")
-        if main and tool_name not in CLAUDE_TOOLS and loop.iteration + 1 >= PLAN_AT and not loop.params_persistent.get(PLANNED):
+                "Change approach: another tool (your own terminal for commands), find_known_fact for a fact you lack, or solve_hard_part.")
+        if main and tool_name not in PLAN_TOOLS and loop.iteration + 1 >= PLAN_AT and not loop.params_persistent.get(PLANNED):
             await self.plan(loop, request, items)
 
     async def plan(self, loop, request, items):
         loop.params_persistent[PLANNED] = True
-        if "[Plan from " in request or any(i.type == "mcp" and _tool(i) == "plan_with_claude" for i in items):
+        if "[Plan from " in request or any(i.type == "mcp" and _tool(i) == "plan_task" for i in items):
             return
         p = await ask("/plan", {"request": request, "found": evidence(items)})
         if p.get("plan"):
-            who = writer(p.get("by")) + ("" if p.get("by") == "claude" else " (Claude can't be used now)")
             self.agent.hist_add_warning(
-                f"[Plan from {who} for this task. The owner already asked for it: follow it step by step now with real commands and "
+                f"[Plan from {LOCAL} for this task. The owner already asked for it: follow it step by step now with real commands and "
                 f"tools, changing course only when the output shows the plan is wrong. Never delete, move, overwrite, send or buy anything "
                 f"without the owner's Yes. Your answer is checked against the real output before the owner sees it.]\n{p['plan']}")
 
@@ -302,17 +288,16 @@ class ClaudeLoop(Extension):
             msg = ""
             if redo:
                 problems = "\n".join(f"- {p}" for p in (v.get("problems") or [])) or "- (none listed)"
-                msg = (f"{checker(v)} checked your answer before the owner saw it: NOT done yet (check {n} of {MAX_CHECKS}).\n"
+                msg = (f"The local check read your answer before the owner saw it: NOT done yet (check {n} of {MAX_CHECKS}).\n"
                        f"Problems:\n{problems}\nFix: {v.get('fix') or 'redo it from real output'}\n")
                 if n >= ESCALATE_AT:
                     s = await ask("/solve", {"request": request, "found": found, "stuck_on": problems + "\n" + str(v.get("fix") or "")})
                     if s.get("solution"):
-                        who = writer(s.get("by"))
-                        msg += f"\n{who} took over the hard part. Carry out exactly these steps now:\n{s['solution']}\n"
+                        msg += f"\nA separate careful pass worked out the hard part. Carry out exactly these steps now:\n{s['solution']}\n"
             if team:
                 loop.params_persistent[ASKED] = True
-                msg += ("\nYour answer asks the owner for things. Rosie asked their other AIs first (her memory, the agent board, their notes, "
-                        f"Claude Code's memory):\n{team}\nUse this and carry on; ask the owner only for what is still unknown.\n")
+                msg += ("\nYour answer asks the owner for things. Rosie searched what is already known first (her memory, the agent board, "
+                        f"their notes):\n{team}\nUse this and carry on; ask the owner only for what is still unknown.\n")
             raise RepairableException(msg + "\nDo it with real commands and tools now (never delete, move, overwrite, send or buy anything "
                                       "without the owner's Yes), then answer again with only what the output shows.")
         self.show(loop, tool_args, key, f"{answer}\n\n{verdict_note(v)}")
@@ -327,4 +312,4 @@ class ClaudeLoop(Extension):
                 pass
 
 
-ClaudeCheck = ClaudeLoop
+ClaudeCheck = ClaudeLoop = LocalLoop

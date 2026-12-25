@@ -40,6 +40,12 @@ class FakeIssue:
         self.edits += 1
         return Resp({})
 
+    def delete(self, url):
+        cid = int(url.rsplit("/", 1)[1])
+        self.comments = [c for c in self.comments if c["id"] != cid]
+        self.deleted = getattr(self, "deleted", 0) + 1
+        return Resp({}, 204)
+
     def get(self, url, params=None):
         if "/comments/" in url:
             cid = int(url.rsplit("/", 1)[1])
@@ -75,7 +81,7 @@ def ready(link):
     board_link.sync(link)
 
 
-def test_a_new_link_starts_from_now_and_sends_only_claude_sessions_work(link):
+def test_only_messages_addressed_to_the_other_pc_ever_leave(link):
     board.post("old news from before the link", "doing", agent="claude-1")
     board_link.sync(link)
     assert link.comments == []
@@ -83,28 +89,54 @@ def test_a_new_link_starts_from_now_and_sends_only_claude_sessions_work(link):
     board.post("the owner's calendar looks busy", "note", agent="rosie")
     board.post("just for the session next to me", "note", "claude-2", agent="claude-1")
     board.post("anyone: the repo is free", "note", agent="claude-1")
+    board.post("finished the private thing", "done", agent="claude-1")
+    board.post("stuck on it", "blocked", "all", agent="claude-1")
     board_link.sync(link)
-    assert link.mine() == ["deploying slot B", "anyone: the repo is free"]
+    assert link.comments == []
+    board.post("is the printer free?", "note", "claude@laptop", agent="claude-1")
     board_link.sync(link)
-    assert link.mine() == ["deploying slot B", "anyone: the repo is free"]
+    board_link.sync(link)
+    assert link.mine() == ["is the printer free?"]
+
+
+def test_activity_shared_by_an_older_version_is_taken_back(link):
+    board_link.sync(link)
+    old = {"id": 1, "agent": "claude-1", "kind": "doing", "to_agent": "", "text": "what the owner was doing"}
+    cid = link.post("x", json={"body": board_link.render_outbox([old], "home")}).json()["id"]
+    board_link._save({**board_link._load("github"), "outbox": cid, "keep": [old]}, "github")
+    board_link.sync(link)
+    assert link.comments == [] and link.deleted == 1
+    board.post("hello", "note", "claude@laptop", agent="claude-1")
+    board_link.sync(link)
+    assert link.mine() == ["hello"] and link.deleted == 1
+
+
+def test_a_message_for_this_pc_reaches_the_owners_inbox_once(link):
+    import inbox
+    ready(link)
+    link.peer("dinner at six?", 2, kind="note", to="claude@home")
+    link.peer("to nobody in particular", 3, kind="note")
+    board_link.sync(link)
+    board_link.sync(link)
+    assert [i["body"] for i in inbox.list_items() if i["title"].startswith("Message from")] == ["dinner at six?"]
 
 
 def test_one_comment_per_pc_is_edited_in_place_so_github_sends_no_email(link):
     # board #851 owner-stop-email-flood
     board_link.sync(link)
     for i in range(30):
-        board.post(f"step {i}", "doing", agent="claude-1")
+        board.post(f"step {i}", "note", "claude@laptop", agent="claude-1")
         board_link.sync(link)
     assert link.new_comments == 1 and link.edits == 29  # board #851 fix-one-comment-then-edits
     assert link.mine()[-1] == "step 29" and len(link.mine()) == 30
     for i in range(30, 60):
-        board.post(f"step {i}", "doing", agent="claude-1")
+        board.post(f"step {i}", "note", "claude@laptop", agent="claude-1")
     board_link.sync(link)
     assert len(link.mine()) == board_link.KEEP and link.mine()[-1] == "step 59"
     gh_state = board_link._path("github")
     st = json.loads(gh_state.read_text())
     gh_state.write_text(json.dumps({**st, "outbox": None, "found_t": 0}))
-    board.post("after a restart", "done", agent="claude-1")
+    board.post("after a restart", "note", "claude@laptop", agent="claude-1")
     board_link.sync(link)
     assert link.new_comments == 1 and link.mine()[-1] == "after a restart"
 
@@ -228,11 +260,23 @@ def test_the_folder_wins_over_github_and_each_post_is_its_own_file(shared):
     assert not (shared / "home").exists()
     board.post("deploying slot B", "doing", agent="claude-1")
     board.post("the owner's calendar looks busy", "note", agent="rosie")
+    board.post("is the printer free?", "note", "claude@laptop", agent="claude-1")
     board_link.sync(object())
     board_link.sync(object())
     files = sorted((shared / "home").glob("*.json"))
-    assert [json.loads(f.read_text())["text"] for f in files] == ["deploying slot B"]
+    assert [json.loads(f.read_text())["text"] for f in files] == ["is the printer free?"]
     assert not list((shared / "home").glob(".*"))
+
+
+def test_activity_files_an_older_version_shared_are_removed_and_the_other_pcs_files_stay(shared):
+    board_link.sync(object())
+    old = {"v": 3, "pc": "home", "agent": "claude-1", "kind": "doing", "to": "", "id": 1, "text": "what the owner was doing"}
+    board_link._post_file(shared / "home", old)
+    board_link._post_file(shared / "home", {**old, "id": 2, "kind": "note", "to": "claude@laptop", "text": "hello"})
+    laptop_posts(shared, 7, "theirs")
+    board_link.sync(object())
+    assert [json.loads(f.read_text())["text"] for f in (shared / "home").glob("*.json")] == ["hello"]
+    assert len(list((shared / "laptop").glob("*.json"))) == 1
 
 
 def test_the_other_pcs_posts_arrive_once_and_its_history_is_not_replayed(shared):
@@ -264,7 +308,7 @@ def test_a_post_still_arriving_waits_and_a_broken_one_is_skipped_later(shared):
 
 def test_own_files_are_removed_after_two_weeks_and_a_missing_share_says_so(shared, tmp_path):
     board_link.sync(object())
-    board.post("an old post", "doing", agent="claude-1")
+    board.post("an old post", "note", "claude@laptop", agent="claude-1")
     board_link.sync(object())
     f = next((shared / "home").glob("*.json"))
     os.utime(f, (1_000_000_000, 1_000_000_000))

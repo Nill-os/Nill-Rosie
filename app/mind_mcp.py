@@ -12,7 +12,7 @@ from mcp.server.mcpserver import MCPServer  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 AUDIT = Path(os.environ.get("ASSISTANT_MCP_AUDIT") or ROOT / "data" / "mcp_audit.log")
-CLIENT = os.environ.get("ROSIE_MIND_CLIENT", "claude")
+CLIENT = os.environ.get("ROSIE_MIND_CLIENT", "agent")
 LIMIT_PER_MIN = 60
 _calls: deque = deque()
 server = MCPServer("rosie-mind", instructions=(

@@ -10,6 +10,11 @@ import autopilot  # noqa: E402
 ST = {"active": "A", "inactive": "B", "paths": {"A": "/x/a", "B": "/x/b"}, "heads": {"A": "1", "B": "1"}}
 
 
+@pytest.fixture(autouse=True)
+def local_only_off(monkeypatch):
+    monkeypatch.setattr(autopilot, "local_only", lambda: False)
+
+
 def fake_sh(seen, prepare_raises=False):
     def sh(cmd, cwd=None, timeout=300):
         seen.append((list(map(str, cmd)), timeout))
