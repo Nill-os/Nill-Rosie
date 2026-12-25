@@ -93,9 +93,7 @@ def switch(name: str) -> dict:
         except Exception as e:
             raise ValueError(f"{name} didn't pass the test answer, so Rosie stays on {current()}: {e}") from None
         _apply(name)
-        cfg = config.load()
-        cfg["chat_model"] = name
-        config.save(cfg)
+        config.update(lambda cfg: cfg.update(chat_model=name))
         global last_problem
         last_problem = ""
         tuning = False

@@ -214,7 +214,7 @@ function cnSettings(st, again) {
 
 VIEWS.corner = async (arg) => {
   setHeader("Rosie's corner", []);
-  show(h('div', { class: 'muted' }, 'Loading…'));
+  show(loading());
   const d = await J('/api/corner');
   const st = d.status;
   const [a0, sub] = String(arg || '').split('/');
@@ -239,7 +239,7 @@ VIEWS.corner = async (arg) => {
     st.graph ? h('div', { class: 'cn-pics-state ' + (st.graph.on ? 'ok' : 'off') }, st.graph.line) : null,
     h('div', { class: 'muted cn-meta' }, 'She only reads public web pages and searches, on the AI model on this PC. She has no access to your mail, calendar, tasks, files, phone or anything else, and she stops as soon as you use Rosie. You can see every page she opened in the Trail.'));
   let body;
-  if (tab === 'live') { body = h('div', { id: 'cn-live' }, h('div', { class: 'muted' }, 'Loading…')); setTimeout(() => cnLivePoll(body), 0); }
+  if (tab === 'live') { body = h('div', { id: 'cn-live' }, loading()); setTimeout(() => cnLivePoll(body), 0); }
   else if (tab === 'space') body = cnSpace(d.layout, again);
   else if (tab === 'finds') {
     const g = await J('/api/corner/groups?look=true');

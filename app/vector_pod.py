@@ -19,6 +19,7 @@ import grpc
 
 import config
 import atomic
+import llm_lease
 import testguard
 import vector_audio
 import vector_bot
@@ -166,20 +167,23 @@ def import_wirepod() -> int:
         info = json.loads((WIREPOD / "jdocs" / "botSdkInfo.json").read_text())
     except (OSError, ValueError):
         info = {}
-    robots = list(config.load().get("vector_robots") or [])
     for r in info.get("robots", []):
-        if r.get("esn") and not any(x.get("esn") == r["esn"] for x in robots):
-            robots.append({"esn": r["esn"], "ip": r.get("ip_address", "")})
         if r.get("guid") and not TOKEN.exists():
             _write_token(r["guid"])
-    _set_cfg(vector_robots=robots)
+
+    def change(cfg):
+        robots = list(cfg.get("vector_robots") or [])
+        for r in info.get("robots", []):
+            if r.get("esn") and not any(x.get("esn") == r["esn"] for x in robots):
+                robots.append({"esn": r["esn"], "ip": r.get("ip_address", "")})
+        cfg["vector_robots"] = robots
+
+    config.update(change)
     return n
 
 
 def _set_cfg(**kw):
-    cfg = config.load()
-    cfg.update(kw)
-    config.save(cfg)
+    config.update(lambda cfg: cfg.update(kw))
 
 
 def _write_token(guid: str):
@@ -624,13 +628,14 @@ SEE_CHAT = ("You are Vector, a small desk robot, talking with Rosie's voice, and
 def _vision_stream(jpg: bytes, system: str, question: str, num_predict: int = 160):
     import json as _json
     import agent
-    import ctxsize
+    import eyes
     import httpx
-    body = {"model": agent.MODEL, "stream": True, "think": False, "keep_alive": "30m",
-            "options": {**ctxsize.options(agent.MODEL), "temperature": 0.5, "num_predict": num_predict},
+    model, ctx = eyes.pick(agent.MODEL)
+    body = {"model": model, "stream": True, "think": False, "keep_alive": "30m",
+            "options": {**ctx, "temperature": 0.5, "num_predict": num_predict},
             "messages": [{"role": "system", "content": system},
                          {"role": "user", "content": question, "images": [base64.b64encode(jpg).decode()]}]}
-    with httpx.stream("POST", agent.OLLAMA, json=body, timeout=httpx.Timeout(90, connect=5)) as r:
+    with httpx.stream("POST", agent.OLLAMA, json=body, timeout=httpx.Timeout(eyes.TIMEOUT_S, connect=5)) as r:
         for line in r.iter_lines():
             if line.strip():
                 d = _json.loads(line)
@@ -660,13 +665,14 @@ def _look_pieces(text: str, bot):
 
 def _vision(jpg: bytes, system: str, question: str, num_predict: int = 120) -> str:
     import agent
-    import ctxsize
+    import eyes
     import httpx
-    body = {"model": agent.MODEL, "stream": False, "think": False, "keep_alive": "30m",
-            "options": {**ctxsize.options(agent.MODEL), "temperature": 0.2, "num_predict": num_predict},
+    model, ctx = eyes.pick(agent.MODEL)
+    body = {"model": model, "stream": False, "think": False, "keep_alive": "30m",
+            "options": {**ctx, "temperature": 0.2, "num_predict": num_predict},
             "messages": [{"role": "system", "content": system},
                          {"role": "user", "content": question, "images": [base64.b64encode(jpg).decode()]}]}
-    r = httpx.post(agent.OLLAMA, json=body, timeout=60)
+    r = httpx.post(agent.OLLAMA, json=body, timeout=eyes.TIMEOUT_S)
     return ((r.json().get("message") or {}).get("content") or "").strip()
 
 
@@ -1340,7 +1346,7 @@ def _to_bed():
 
 
 def _life_can_talk() -> bool:
-    if not rosie_voice() or busy() or vector_pad.status.get("driving") or _menu.open:
+    if llm_lease.active() or not rosie_voice() or busy() or vector_pad.status.get("driving") or _menu.open:
         return False
     bot = robot()
     return bot is not None and bot.asleep() is not True

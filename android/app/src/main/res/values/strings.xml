@@ -2,5 +2,11 @@
     <string name="app_name">Rosie</string>
     <string name="shortcut_talk">Talk</string>
     <string name="shortcut_talk_long">Talk to the assistant</string>
+    <string name="shortcut_today">Today</string>
+    <string name="shortcut_today_long">Open Today</string>
+    <string name="shortcut_calls">Calls</string>
+    <string name="shortcut_calls_long">Open Calls</string>
+    <string name="shortcut_queue">Work queue</string>
+    <string name="shortcut_queue_long">Open the work queue</string>
     <string name="accessibility_description">Lets Rosie look at the screen and tap, type and scroll for you when you ask. Banking, payment, password and security screens are blocked, and sending, buying or deleting always asks you first.</string>
 </resources>

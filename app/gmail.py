@@ -4,6 +4,7 @@ import json
 import re
 from pathlib import Path
 
+import atomic
 import testguard
 
 from google.auth.exceptions import RefreshError
@@ -42,26 +43,20 @@ def login(name="main"):
     flow = InstalledAppFlow.from_client_secrets_file(str(CLIENT_FILE), SCOPES)
     creds = flow.run_local_server(port=0, prompt="consent")
     tp = token_path(name)
-    testguard.check(tp).write_text(creds.to_json())
-    tp.chmod(0o600)
+    atomic.write_text(tp, creds.to_json(), 0o600)
     try:
         import health
         health.record_login(f"gmail:{_safe(name)}")
     except Exception:
         pass
     email = build("gmail", "v1", credentials=creds, cache_discovery=False).users().getProfile(userId="me").execute()["emailAddress"]
-    cfg = config.load()
-    accts = [a for a in cfg.get("gmail_accounts", []) if a["name"] != _safe(name)] + [{"name": _safe(name), "email": email}]
-    cfg["gmail_accounts"] = accts
-    config.save(cfg)
+    config.update(lambda cfg: cfg.update(gmail_accounts=[a for a in cfg.get("gmail_accounts", []) if a["name"] != _safe(name)] + [{"name": _safe(name), "email": email}]))
     return email
 
 
 def disconnect(name):
     testguard.check(token_path(name)).unlink(missing_ok=True)
-    cfg = config.load()
-    cfg["gmail_accounts"] = [a for a in cfg.get("gmail_accounts", []) if a["name"] != _safe(name)]
-    config.save(cfg)
+    config.update(lambda cfg: cfg.update(gmail_accounts=[a for a in cfg.get("gmail_accounts", []) if a["name"] != _safe(name)]))
 
 
 def service(name):
@@ -75,8 +70,7 @@ def service(name):
             creds.refresh(Request())
         except RefreshError as e:
             raise MailLoginExpired(f"Gmail login for '{name}' expired (about weekly). {plat.google_login(name, cap=True)}") from e
-        testguard.check(tp).write_text(creds.to_json())
-        tp.chmod(0o600)
+        atomic.write_text(tp, creds.to_json(), 0o600)
     return build("gmail", "v1", credentials=creds, cache_discovery=False)
 
 

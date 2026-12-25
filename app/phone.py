@@ -1,4 +1,5 @@
 # board #762 safety-texts-calls-need-ok
+import contextlib
 import queue
 import threading
 import time
@@ -137,6 +138,16 @@ import threading as _threading
 _here = _threading.local()  # board #762 fix-thread-local-flag
 
 
+@contextlib.contextmanager
+def asking(on: bool):
+    before = bool(getattr(_here, "ask", False))
+    _here.ask = before or bool(on)
+    try:
+        yield
+    finally:
+        _here.ask = before
+
+
 def forced() -> bool:
     return force_ask or bool(getattr(_here, "ask", False))
 
@@ -169,7 +180,7 @@ def call(to, _confirmed=False):
     if _confirmed:
         return run("call", {"to": to})
     import config
-    mode = "ask" if forced() else config.load().get("call_confirm", "announce")
+    mode = "ask" if forced() else config.load().get("call_confirm", "ask")
     c, err = _one_contact(to)
     if err:
         return err

@@ -3,7 +3,9 @@ import asyncio
 import json
 import os
 import re
+import time
 import urllib.request
+import zipfile
 
 from helpers.errors import RepairableException
 from helpers.extension import Extension
@@ -28,6 +30,43 @@ ERROR_LINE = re.compile(r"^[^\w\n]*(\w*(?:Error|Exception)\b.*|.*: (?:command no
 NO_SUCH_TOOL = re.compile(r"^Tool (\S+) not found")
 CODE_TOOLS = {"code_execution_tool", "code_execution_remote"}
 LOCAL = "the local model on this PC"
+RAN, MAX_RUN_NOTES = "rosie_told_to_run", 3
+CODE_FILES = (".py", ".rs", ".js", ".mjs", ".ts", ".sh", ".go", ".c", ".cpp", ".java", ".kt", ".rb", ".sql", ".scad")
+UNMADE, MAX_UNMADE_NOTES = "rosie_told_to_make", 2
+MAKE = re.compile(r"\b(?:save|create|make|write|export|generate|build|produce|put|store)\b", re.I)
+FILE_NAME = re.compile(r"(?<![\w/.@-])([\w-][\w.-]*\.(?:step|stp|stl|3mf|glb|scad|dxf|xlsx|docx|pptx|pdf|csv|json|html|svg|png|jpg|md|txt|py|rs|sh|sql|wav|zip))\b", re.I)
+NAMED_DIR = re.compile(r"(?<![\w/:.])(/(?:host/home|a0/usr/workdir)(?:/[^\s`'\"<>|*?,;:()\[\]]+)*)")
+EDITS = ("patch", "write", "create", "replace", "append")
+EDIT_FAILED = re.compile(r"^\s*error\b", re.I)
+FILE_PATH = re.compile(r"(?<![\w/:.])(/(?:host/home|a0/usr/workdir)/[^\s`'\"<>|*?,;()\[\]]*?\.[A-Za-z0-9]{1,6})(?=[\s`'\"),;:.\]*]|$)")
+MADE = re.compile(r"\b(?:created|saved|written|wrote|made|generated|stored|exported|built|is (?:now )?(?:at|in)|located)\b", re.I)
+NOT_MADE = re.compile(r"\b(?:not|never|no such|missing|couldn't|could not|can't|cannot|didn't|failed|doesn't|would|will)\b", re.I)
+OFFER = re.compile(r"(?:would you like me to|do you want me to|shall i|should i|let me know if you(?:'d| would) like me to)\b[^?.]*\b(?:check|look|run|find|search|open|list|count|get|read|use)\b", re.I)
+
+
+CUT_ECHO = re.compile(r"^\s*(?:bash|python|node|\w+)> ?[^\n]*\.\.\.[ \t]*\n+")
+MAX_FACT_FILES = 8
+LOOKUP, LOOKED = "owner_lookup", "owner_lookup_asked"
+NO_ACCESS = re.compile(r"\b(?:don'?t|do not|can'?t|cannot|can not|unable to)\b[^.\n]{0,40}\b(?:access|check|see|read|view)\b", re.I)
+RUN_IT = re.compile(r"\byou (?:can|could|may|should|need to|will need to)\b[^.\n]{0,40}\b(?:run|use|check|open|type)\b", re.I)
+QUIET = {"user", "agent", "util", "response", "info", "hint", "progress", "input", "warning", "error"}
+PART_FILES = (".step", ".stp", ".stl")
+PART_CODE = ("from build123d import Box, Cylinder, Pos, export_step, export_stl\n"
+             "part = Box(60, 30, 8) - Cylinder(radius=2.5, height=8)\n"
+             "export_step(part, 'FOLDER/plate.step'); export_stl(part, 'FOLDER/plate.stl')\n"
+             "print(part.volume, part.bounding_box().size)")
+PARTS = "rosie_part_facts"
+SLIPS, MAX_SLIP_NOTES = "rosie_told_data_slips", 2
+NAMED = "customer|client|user|worker|employee|member|person|product|item|supplier|vendor|category|store|project|account"
+ID_ANSWER = re.compile(rf"\b({NAMED})(?:'s)?[\s_]+id\b[^\w\n]{{0,6}}(?:is|of)?[^\w\n]{{0,6}}\d+", re.I)
+ASKS_ID = re.compile(r"\bids?\b", re.I)
+WHICH_GROUP = re.compile(r"\b(?:which|what)\s+([a-z]+)\b[^.?!\n]*\b(?:most|least|highest|lowest|largest|smallest|biggest|best|worst|top|total)\b", re.I)
+ONE_ROW = re.compile(r"\.(?:idxmax|idxmin|nlargest|nsmallest|sort_values)\(|\border\s+by\b[\s\S]*?\blimit\b", re.I)
+READS_TABLE = re.compile(r"\bread_(?:csv|excel|sql|parquet|json)|\bselect\b[\s\S]*?\bfrom\b", re.I)
+GROUPED = re.compile(r"\bgroup\s?by\b|\bvalue_counts\b|\bpivot|\bcounter\b|\bdefaultdict\b|\bcrosstab\b|\bresample\b", re.I)
+STATUS = re.compile(r"\b(paid|unpaid|refunded|cancel?led|completed|pending|shipped|delivered|returned|overdue|approved|rejected|active|inactive|sold|unsold)\b", re.I)
+NOT_CODE = re.compile(r"^\s*(?:#|--).*$|\s#[^'\"\n]*$|\bprint\(.*$", re.M)
+ONE_THING = {"row", "line", "sale", "order", "entry", "file", "folder", "record", "payment", "transaction"}
 
 
 def _rosie(route: str) -> tuple[str, str]:
@@ -76,8 +115,26 @@ def _code(item) -> str:
     return f"$ {code[:CODE_CHARS]}\n" if code else ""
 
 
+def _output(item) -> str:
+    text = str(getattr(item, "content", "") or "")
+    return CUT_ECHO.sub("", text, count=1) if _code(item) else text
+
+
+def file_facts(text: str) -> str:
+    lines = []
+    for path in list(dict.fromkeys(FILE_PATH.findall(text)))[:MAX_FACT_FILES]:
+        try:
+            st = os.stat(path)
+            lines.append(f"{path} exists, {st.st_size} bytes, last changed {max(0, int(time.time() - st.st_mtime))} seconds ago")
+        except FileNotFoundError:
+            lines.append(f"{path} does not exist")
+        except OSError:
+            continue
+    return "[files on disk, read by the checking program just now]\n" + "\n".join(lines) if lines else ""
+
+
 def evidence(items) -> str:
-    parts = [f"[{i.type}] {getattr(i, 'heading', '') or ''}\n{_code(i)}{str(getattr(i, 'content', '') or '')[:ITEM_CHARS]}"
+    parts = [f"[{i.type}] {getattr(i, 'heading', '') or ''}\n{_code(i)}{_output(i)[:ITEM_CHARS]}"
              for i in items if i.type == "code_exe" or i.type not in NOT_RESULTS]
     return "\n\n".join(parts)[-EVIDENCE_CHARS:]
 
@@ -137,6 +194,59 @@ def stuck(items, tool_name: str, tool_args) -> str:
     if len(last) < SAME_RESULTS or any(t != name for t, _ in last) or len({r for _, r in last}) != 1:
         return ""
     return last[0][1]
+
+
+def data_slips(request: str, answer: str, items) -> list[str]:
+    kvps = [getattr(i, "kvps", None) for i in items if i.type == "code_exe"]
+    code = "\n".join(str(k.get("code") or "") for k in kvps if isinstance(k, dict))
+    out = []
+    m = ID_ANSWER.search(answer)
+    if m and f"{m.group(1).lower()}_id" in code.lower() and not ASKS_ID.search(request):
+        out.append(f"You gave a {m.group(1).lower()} ID, but the owner needs the name. Look at the other tables or columns, find the name "
+                   "that belongs to this ID, and answer with the name.")
+    real = NOT_CODE.sub("", code).lower()
+    unused = [w for w in dict.fromkeys(x.lower() for x in STATUS.findall(request)) if w[:5] not in real]
+    if unused and READS_TABLE.search(code):
+        out.append(f"The request has a condition that your code never uses: {', '.join(unused)}. Look at the columns and their values, filter on the "
+                   "column that holds it, and run the whole calculation again from the start. If no column holds it, say so.")
+    m = WHICH_GROUP.search(request)
+    if m and m.group(1).lower() not in ONE_THING and READS_TABLE.search(code) and ONE_ROW.search(code) and not GROUPED.search(code):
+        thing = m.group(1).lower()
+        out.append(f"The question asks which {thing}, but your code compared single rows. One {thing} can have many rows: add up all rows of "
+                   f"each {thing} first (group by {thing} and sum), print every total, and answer from that list. If each {thing} really has "
+                   "only one row, show that.")
+    return out
+
+
+def part_slips(answer: str, parts) -> list[str]:
+    if not parts or "volume" not in answer.lower():
+        return []
+    said = [float(x.replace(",", "")) for x in re.findall(r"\d[\d,]*(?:\.\d+)?", answer)]
+    if any(abs(n - v) <= 0.01 * v for v, _ in parts.values() for n in [m * f for m in said for f in (1, 1000)]):
+        return []
+    real = "; ".join(f"{p} measures {v} mm3 and {' x '.join(str(x) for x in size)} mm" for p, (v, size) in parts.items())
+    return [f"The volume in your answer is not the volume of the part you saved: {real}. If your number is what the owner's design should have, the "
+            "part is wrong (often a hole in the wrong place: shapes start with their middle at 0,0,0, so a hole through the middle needs no "
+            "move). Fix the part, save it again, and measure it."]
+
+
+def formula_slips(request: str, answer: str) -> list[str]:
+    if not re.search(r"\bformulas?\b", request, re.I):
+        return []
+    out = []
+    for path in list(dict.fromkeys(p for p in FILE_PATH.findall(f"{request}\n{answer}") if p.lower().endswith(".xlsx")))[:3]:
+        try:
+            if time.time() - os.stat(path).st_mtime > 1800:
+                continue
+            with zipfile.ZipFile(path) as z:
+                sheets = [i for i in z.infolist() if i.filename.startswith("xl/worksheets/") and i.file_size < 20_000_000]
+                if not sheets or any(re.search(rb"<f[ >]", z.read(i)) for i in sheets):
+                    continue
+        except (OSError, ValueError, zipfile.BadZipFile):
+            continue
+        out.append(f"The owner asked for a formula, but {path} holds only fixed numbers. Open it with openpyxl, write the formula as text that starts "
+                   'with = (for example ws["B5"] = "=SUM(B2:B4)", with the cells of this sheet), save it, then load it again and print that cell.')
+    return out
 
 
 def team_note(answers: list) -> str:
@@ -216,6 +326,93 @@ def written_note(w: dict, saved: str) -> str:
     return f"(Rewritten by {label(w.get('by'))} because the first draft did not pass the check; the rewrite is not checked.{where})"
 
 
+def missing_files(answer: str) -> list[str]:
+    out = []
+    for line in re.split(r"\n|(?<=[.!?])\s", answer):
+        if MADE.search(line) and not NOT_MADE.search(line):
+            out += [p for p in FILE_PATH.findall(line) if not os.path.exists(p)]
+    return list(dict.fromkeys(out))[:5]
+
+
+def not_made(request: str) -> list[str]:
+    dirs = [d for d in (p.rstrip(".") for p in NAMED_DIR.findall(request)) if os.path.isdir(d)]
+    out = [p for line in re.split(r"\n|(?<=[.!?])\s", request) if MAKE.search(line) for p in FILE_PATH.findall(line) if not os.path.exists(p)]
+    if len(set(dirs)) == 1:
+        there = set()
+        for folder, below, files in os.walk(dirs[0]):
+            if folder.count(os.sep) - dirs[0].count(os.sep) >= 3 or len(there) > 3000:
+                below[:] = []
+            there.update(files)
+        out += [os.path.join(dirs[0], n) for line in re.split(r"\n|(?<=[.!?])\s", request) if MAKE.search(line)
+                for n in FILE_NAME.findall(line) if n not in there]
+    return list(dict.fromkeys(out))[:5]
+
+
+def file_is_the_work(request: str) -> bool:
+    return any(os.path.exists(p) and not (p.startswith(JOBS) and p.endswith(TEXT_FILES))
+               for line in re.split(r"\n|(?<=[.!?])\s", request) if MAKE.search(line) for p in FILE_PATH.findall(line))
+
+
+def hands_it_back(answer: str, items) -> bool:
+    return bool(NO_ACCESS.search(answer) and RUN_IT.search(answer)) and not any(i.type not in QUIET for i in items)
+
+
+def only_offers(answer: str, items) -> bool:
+    return bool(OFFER.search(answer)) and not evidence(items)
+
+
+def ran(item) -> bool:
+    return item.type == "code_exe" or (item.type == "mcp" and _tool(item) in PC_TOOLS)
+
+
+def edits_code(item) -> str:
+    kv = getattr(item, "kvps", None) or {}
+    if item.type != "text_editor" or not isinstance(kv, dict) or str(kv.get("action") or "").lower() not in EDITS:
+        return ""
+    path = str(kv.get("path") or "")
+    return path if path.endswith(CODE_FILES) and not EDIT_FAILED.match(str(getattr(item, "content", "") or "")) else ""
+
+
+def edited_not_run(items) -> list[str]:
+    out = []
+    for i in items:
+        out = [] if ran(i) else out + [p for p in [edits_code(i)] if p]
+    return list(dict.fromkeys(out))[:5]
+
+
+def facts(answer: str, items) -> list[str]:
+    out = [f"{p} does not exist: the answer says it was made. Make it there and run ls -l on it." for p in missing_files(answer)]
+    if hands_it_back(answer, items):
+        out.append("You said you have no access and told the owner to do it, but you did not try. Your terminal reads this PC's memory, processor "
+                   "and the owner's files under /host/home, and rosie.call reaches the rest. Run it yourself now.")
+    if only_offers(answer, items):
+        out.append("You offered to look instead of looking. The owner already asked: use a tool now and answer with what it shows. "
+                   "For windows, apps or the screen of the owner's PC use rosie.call app_tools, then app_use; for files use your terminal.")
+    return out
+
+
+def no_tool_note(items, wanted: str) -> str:
+    if any(i.type not in QUIET for i in items):
+        return ""
+    part = any(e in wanted.lower() for e in PART_FILES)
+    code = PART_CODE if part else "the full program that does the job, with real paths"
+    call = json.dumps({"tool_name": "code_execution_tool", "tool_args": {"runtime": "python", "session": 0, "reset": False, "code": code}})
+    return ("\nYou have not used any tool in this turn, so nothing has happened yet: writing that you did it changes nothing. Your next message "
+            f"must be a tool call, not a response. It looks like this:\n{call}\n"
+            + ("That example is tested. Shapes start with their middle at 0,0,0; Pos(x, y, z) * shape moves one. " if part else "")
+            + "Put the owner's own values, names and folder in it.")
+
+
+def not_looked_up(found, items) -> str:
+    if not isinstance(found, dict) or not found.get("tools"):
+        return ""
+    seen = " ".join(f"{getattr(i, 'heading', '')} {json.dumps(getattr(i, 'kvps', None) or {}, default=str)}" for i in items if i.type not in QUIET)
+    if any(t in seen for t in found["tools"]):
+        return ""
+    return (f"Not done yet: you did not look this up, so the answer is a guess. The owner asked: {found['request']}\n"
+            f"Your next message must be this tool call, not a response:\n{found['call']}\nThen answer the owner's question with only what it returns.")
+
+
 class LocalLoop(Extension):
     async def execute(self, tool_name: str = "", tool_args: dict | None = None, **kwargs):
         if not self.agent:
@@ -267,19 +464,68 @@ class LocalLoop(Extension):
             return
         key = "text" if isinstance(tool_args.get("text"), str) and tool_args["text"].strip() else "message"
         answer = str(tool_args.get(key) or "").strip()
-        if not answer or not is_task(items, loop.iteration, request):
+        if not answer:
             return
         n = loop.params_persistent.get(CHECKS, 0) + 1
-        found = evidence(items)
+        wrong = facts(answer, items)
+        if wrong and n < MAX_CHECKS:
+            loop.params_persistent[CHECKS] = n
+            raise RepairableException("Not done yet:\n" + "\n".join(f"- {w}" for w in wrong) + "\nNever delete, move, overwrite, send or buy "
+                                      "anything without the owner's Yes. Then answer again with only what the output shows."
+                                      + no_tool_note(items, f"{request} {answer}"))
+        if wrong:
+            self.show(loop, tool_args, key, f"{answer}\n\n(Not true yet: {' '.join(wrong)[:600]})")
+            return
+        guess = "" if loop.params_persistent.get(LOOKED) else not_looked_up(loop.params_persistent.get(LOOKUP), items)
+        if guess and n < MAX_CHECKS:
+            loop.params_persistent[LOOKED] = True
+            loop.params_persistent[CHECKS] = n
+            raise RepairableException(guess)
+        told, runs_then = loop.params_persistent.get(RAN, (0, -1))
+        runs = sum(ran(i) for i in items)
+        unrun = edited_not_run(items) if told < MAX_RUN_NOTES and runs > runs_then else []
+        if unrun and n < MAX_CHECKS:
+            loop.params_persistent[RAN] = (told + 1, runs)
+            loop.params_persistent[CHECKS] = n
+            raise RepairableException(
+                f"Not done yet: you changed {', '.join(unrun)} and did not run anything after that, so you don't know that it works. "
+                "Run the tests in that folder now with code_execution_tool (if there are none, run the program itself). Read every failure, "
+                "open the test file to see what it expects, fix the code, and run them again until they pass. Never change a test to make "
+                "it pass. Then answer with only what the last run shows.")
+        unmade = not_made(request)
+        told = loop.params_persistent.get(UNMADE, 0)
+        if unmade and told < MAX_UNMADE_NOTES and n < MAX_CHECKS:
+            loop.params_persistent[UNMADE] = told + 1
+            loop.params_persistent[CHECKS] = n
+            raise RepairableException(
+                f"Not done yet: the owner asked for {', '.join(unmade)} and it does not exist. Don't explain, offer or give up: try another "
+                "way yourself now. Read your program notes for the right Python and a working example, use another library if one is "
+                "missing, run it, then run ls -l on the file. Then answer with only what the output shows."
+                + no_tool_note(items, " ".join(unmade)))
+        told = int(loop.params_persistent.get(SLIPS) or 0)
+        measured = formula_slips(request, answer) + part_slips(answer, loop.params_persistent.get(PARTS))
+        slips = measured + ([] if told else data_slips(request, answer, items))
+        if slips and told < MAX_SLIP_NOTES and n < MAX_CHECKS:
+            loop.params_persistent[SLIPS] = told + 1
+            loop.params_persistent[CHECKS] = n
+            raise RepairableException("Not done yet:\n" + "\n".join(f"- {x}" for x in slips)
+                                      + ("\nYour next message must be a code_execution_tool call that fixes this, not a response." if told else ""))
+        if measured:
+            self.show(loop, tool_args, key, f"{answer}\n\n(Not right yet: {' '.join(x.split('. ')[0] + '.' for x in measured)[:600]})")
+            return
+        if not is_task(items, loop.iteration, request):
+            return
+        found = "\n\n".join(x for x in (evidence(items), file_facts(f"{request}\n{answer}")) if x)
         asked = bool(loop.params_persistent.get(ASKED))
         v = await ask("/check", {"request": request, "answer": answer, "evidence": found, "asked": asked})
         redo = not v.get("skip") and not v.get("ok")
-        if redo and v.get("writing") and not loop.params_persistent.get(WROTE):
+        if redo and v.get("writing") and not loop.params_persistent.get(WROTE) and not unmade and not file_is_the_work(request) \
+                and not any(i.type == "code_exe" or edits_code(i) for i in items):
             loop.params_persistent[WROTE] = True
             problems = "\n".join(f"- {p}" for p in (v.get("problems") or [])) + "\n" + str(v.get("fix") or "")
             w = await ask("/write", {"request": request, "material": material(self.agent.context.log.logs), "draft": answer,
                                      "problems": problems})
-            if w.get("text"):
+            if w.get("text") and not str(w.get("path") or "").endswith(CODE_FILES) and not missing_files(w["text"]):
                 self.show(loop, tool_args, key, f"{w['text']}\n\n{written_note(w, save(w.get('path'), w['text']))}")
                 return
         team = "" if asked else team_note(v.get("team") or [])

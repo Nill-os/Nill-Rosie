@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
 
+import config
 import jobs  # noqa: E402
 
 
@@ -536,3 +537,24 @@ def test_a_failing_a0_intake_marks_mind_a0_bad_and_a_good_one_marks_it_ok(monkey
     mind._intake_a0(0.0)
     assert jobs._marks["mind_a0"]["ok"] is True
     print("PASS: mind_a0 job tracks the a0 intake")
+
+
+@pytest.mark.parametrize("keys,state", [((False, False), "off"), ((True, False), "bad"), ((False, True), "bad")])
+def test_voice_keys_switched_off_is_not_a_fault(monkeypatch, keys, state):
+    import health
+    monkeypatch.setattr(config, "load", lambda: {"dictation_on": keys[0], "ai_on": keys[1]})
+    spec = next(u for u in jobs.UNITS if u[0] == "assistant-dictation")
+    data = {"assistant-dictation.service": {"ActiveState": "inactive", "UnitFileState": "enabled", "Result": "success"}}
+    assert jobs._unit_row(spec, data, time.time())["state"] == state
+    monkeypatch.setattr(health.shutil, "which", lambda *a, **k: "/bin/systemctl")
+    monkeypatch.setattr(health.subprocess, "run", lambda *a, **k: type("R", (), {"stdout": "inactive\n"})())
+    assert health.check_user_services()[0]["level"] == ("off" if state == "off" else "warn")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux only")
+def test_dictation_leaves_quietly_when_switched_off(monkeypatch, tmp_path):
+    pytest.importorskip("fcntl")
+    import dictation
+    monkeypatch.setattr(dictation, "LOCK", tmp_path / "dictation.lock")
+    monkeypatch.setattr(dictation.config, "load", lambda: {"dictation_on": False, "ai_on": False})
+    assert dictation.main() is None

@@ -12,6 +12,7 @@ import shutil
 import struct
 import subprocess
 import time
+import urllib.parse
 
 os.environ.setdefault("DO_NOT_TRACK", "1")
 os.environ.setdefault("CADGEN_TELEMETRY", "0")
@@ -33,18 +34,24 @@ import agent
 import ctxsize
 import httpx
 import automations
+from bodycap import LIMITS as BODY_LIMITS, BodyCap
 import chats
 import config
+import csp
+import errors
 import schedules
 import standing
 import corner
 import corner_api
+import hosts
 import hub
 import lifequest_api
+import today
 import team_api
 import models
 import a0_api
 import vector_api
+import workqueue_api
 import vector_moves
 import vector_pod
 import agentdeck_api
@@ -54,6 +61,8 @@ import terminals
 import stt
 import workflows
 import gcal
+import when
+import gmail
 import ollama_url
 import sessionkey
 
@@ -67,16 +76,28 @@ async def _lifespan(_app):
 
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=_lifespan)
+app.add_middleware(BodyCap)
 app.add_middleware(GZipMiddleware, minimum_size=1000)
+
+
+async def _plain_error(request: Request, e: Exception):
+    msg, code = errors.report(f"{request.method} {request.url.path}", e)
+    return JSONResponse({"error": msg}, status_code=code)
+
+
+for _kind in (when.DateError, gcal.LoginExpired, gmail.MailLoginExpired, Exception):
+    app.add_exception_handler(_kind, _plain_error)
 app.include_router(hub.router)
 app.include_router(paper_api.router)
 app.include_router(a0_api.router)
 app.include_router(corner_api.router)
 app.include_router(lifequest_api.router)
+app.include_router(today.router)
 app.include_router(agentdeck_api.router)
 app.include_router(team_api.router)
 app.include_router(graphview_api.router)
 app.include_router(vector_api.router)
+app.include_router(workqueue_api.router)
 
 
 def _startup():
@@ -106,7 +127,17 @@ def _startup():
     def _validate_plan_keys():
         import claude_plan
         threading.Thread(target=claude_plan.validate_free_keys, daemon=True).start()
-    steps = (("Agent Zero's place", a0_place),
+    def _interrupted():
+        import proposals
+        proposals.settle_interrupted()
+    def _plain_note():
+        if os.environ.get("ROSIE_PLAIN"):
+            import inbox
+            inbox.add("system", "Rosie is running without her gateway", "She works, but without the faster and stricter front door. "
+                      "The reason is in rosie-ops/events.log.", "#/settings", key="gateway-missing", desktop=False)
+    steps = (("interrupted approvals", _interrupted),
+             ("gateway note", _plain_note),
+             ("Agent Zero's place", a0_place),
              ("stopped flag", power.clear_flag),
              ("model", models.load_saved),
              ("context window", ctxsize.push),
@@ -131,8 +162,13 @@ def _warm_up():
         speak(Msg(text="Okay."))
     except Exception as e:
         print(f"Warm-up failed: {type(e).__name__}: {e}")
+
+
 SECRETS = STATIC.parent / "secrets"
-_fails: list[float] = []
+LOGIN_WINDOW_S = 300
+LOGIN_TRIES_EACH = 5
+LOGIN_TRIES_ALL = 20
+_fails: list[tuple[float, str]] = []
 _fails_lock = threading.Lock()
 
 
@@ -156,11 +192,43 @@ BACKGROUND = ("/api/login", "/api/badges", "/api/phone/poll", "/api/phone/result
               "/api/corner/status", "/api/corner/live", "/api/a0/status",
               "/api/deck/snapshot", "/api/deck/board", "/api/deck/proc")
 LOOKING = ("GET", "HEAD", "OPTIONS")
+OTHER_SITE = "Requests from another site are refused."
+DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _scheme(request: Request) -> str:
+    if (request.client.host if request.client else "") in ("", "127.0.0.1", "::1"):
+        said = request.headers.get("x-forwarded-proto", "").rsplit(",", 1)[-1].strip()
+        if said in DEFAULT_PORTS:
+            return said
+    return request.url.scheme
+
+
+def _own_origin(request: Request) -> bool:
+    origin = request.headers.get("origin")
+    if origin is None:
+        return True
+    scheme = _scheme(request)
+    try:
+        theirs = urllib.parse.urlsplit(origin)
+        ours = urllib.parse.urlsplit("//" + request.headers.get("host", ""))
+        if theirs.scheme != scheme or theirs.netloc.count("@") or not theirs.hostname:
+            return False
+        return (theirs.hostname, theirs.port or DEFAULT_PORTS[scheme]) == (ours.hostname, ours.port or DEFAULT_PORTS[scheme])
+    except (ValueError, KeyError):
+        return False
 
 
 @app.middleware("http")
 async def require_login(request: Request, call_next):
+    bad = hosts.problem(request.headers.getlist("host"))
+    if bad:
+        return JSONResponse({"error": bad[1]}, status_code=bad[0])
     p = request.url.path
+    if request.method not in LOOKING and not _own_origin(request):
+        return JSONResponse({"error": OTHER_SITE}, status_code=403)
+    if p == "/api/phone/poll" and request.headers.get("sec-fetch-site", "") in ("same-site", "cross-site"):
+        return JSONResponse({"error": OTHER_SITE}, status_code=403)
     needs_login = p.startswith("/api/") and p != "/api/login"
     if needs_login:
         cookie = request.cookies.get("assistant_session", "")
@@ -177,6 +245,8 @@ async def require_login(request: Request, call_next):
             corner.owner_active(False)
     if not p.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+        if response.headers.get("content-type", "").startswith("text/html"):
+            response.headers.setdefault("Content-Security-Policy", csp.policy(_scheme(request), request.headers.get("host", "")))
     return response
 
 
@@ -184,25 +254,38 @@ class Code(BaseModel):
     code: str
 
 
+def _client_key(request: Request) -> str:
+    if request.client:
+        return request.client.host
+    return request.headers.get("x-forwarded-for", "").rsplit(",", 1)[-1].strip()[:64] or "unix"
+
+
 @app.post("/api/login")
-def login(c: Code):
-    now = time.time()
+def login(c: Code, request: Request):
+    attempt = (time.time(), _client_key(request))
     with _fails_lock:
-        _fails[:] = [t for t in _fails if now - t < 300]
-        locked = len(_fails) >= 5
-    if locked:
-        return JSONResponse({"error": "Too many tries. Wait 5 minutes."}, status_code=429)
+        _fails[:] = [f for f in _fails if attempt[0] - f[0] < LOGIN_WINDOW_S]
+        if len(_fails) >= LOGIN_TRIES_ALL or sum(f[1] == attempt[1] for f in _fails) >= LOGIN_TRIES_EACH:
+            return JSONResponse({"error": "Too many tries. Wait 5 minutes."}, status_code=429)
+        _fails.append(attempt)
+
+    def forget():
+        with _fails_lock:
+            if attempt in _fails:
+                _fails.remove(attempt)
+
     try:
         good = (SECRETS / "access_code").read_text().strip()
         _session_value()
     except OSError:
+        forget()
         return JSONResponse({"error": "Login is not set up on this computer."}, status_code=503)
     if len(good) < 4:  # board #771 safety-empty-code-file
+        forget()
         return JSONResponse({"error": "Login is not set up on this computer."}, status_code=503)
     if not _same(c.code.strip().upper().replace(" ", ""), good):
-        with _fails_lock:
-            _fails.append(now)
         return JSONResponse({"error": "Wrong code"}, status_code=403)
+    forget()
     r = JSONResponse({"ok": True})
     r.set_cookie("assistant_session", _session_value(), max_age=365 * 86400, httponly=True, samesite="strict")
     return r
@@ -286,7 +369,8 @@ def _run_turn(chat_id, text, mode="auto", voice=False, shown=None, space=None, u
     except gcal.LoginExpired as e:
         reply, pending, new = str(e), [], hist + [{"role": "user", "content": text}, {"role": "assistant", "content": str(e)}]
     except Exception as e:
-        reply, pending, new = f"Something broke: {type(e).__name__}: {e}", [], hist + [{"role": "user", "content": text}, {"role": "assistant", "content": f"Something broke: {type(e).__name__}: {e}"}]
+        why = errors.report("chat", e)[0]
+        reply, pending, new = why, [], hist + [{"role": "user", "content": text}, {"role": "assistant", "content": why}]
     leftover = agent.end(cid)
     if untrusted:
         new = new[:len(hist)] + [{**m, "_outside": True} if m.get("role") == "user" else m for m in new[len(hist):]]
@@ -299,7 +383,7 @@ def _run_turn(chat_id, text, mode="auto", voice=False, shown=None, space=None, u
     if leftover:
         return _run_turn(cid, "\n".join(leftover), mode, voice, space=space, untrusted=untrusted)
     ask = getattr(agent, "TURN_ASK", {}).pop(cid, None)
-    out = {"reply": reply, "pending": pending, "chat_id": cid, "title": chats.title_of(cid), "space": chats.space_of(cid)}
+    out = {"reply": reply, "pending": actions.with_detail(pending), "chat_id": cid, "title": chats.title_of(cid), "space": chats.space_of(cid)}
     sug = [] if pending or voice else chats.suggest(reply)
     if sug:
         out["suggestions"] = sug
@@ -325,7 +409,7 @@ def command(c: Cmd):
     except gcal.LoginExpired as e:
         return _save_exchange(c.chat_id, f"/{n}", str(e))
     except Exception as e:
-        return _save_exchange(c.chat_id, f"/{n}", f"/{n} failed: {type(e).__name__}: {e}")
+        return _save_exchange(c.chat_id, f"/{n}", f"/{n} failed. {errors.report('command', e)[0]}")
     return {"reply": f"Unknown command /{n}. Try /help.", "pending": [], "chat_id": c.chat_id}
 
 
@@ -380,11 +464,12 @@ class VoiceIn(BaseModel):
 
 
 VOICE_CHAT = STATIC.parent / "data" / "voice_chat.json"
-_voice_pending: list[str] = []
+VOICE_CLIENTS = 50
+_voice_lock = threading.Lock()
+_voice_state: dict = {}
 YES = {"yes", "yeah", "yep", "do it", "confirm", "go ahead", "sure", "okay", "ok", "yes do it", "yes please", "send", "send it", "send message", "send the message", "send text", "call", "call them", "dial", "go", "yes send it", "yes send"}
 NO = {"no", "nope", "cancel", "stop", "don't", "dont", "never mind", "nevermind", "no thanks", "dont send", "don't send", "cancel it", "wait", "hold on", "stop that", "dont call", "don't call"}
 CHANGE = {"change", "change it", "edit", "edit it", "change the message", "edit the message", "different", "redo", "redo it", "say something else"}
-_voice_edit: dict = {}
 
 
 def _voice_chat_id(new=False):
@@ -526,10 +611,33 @@ def _vector_recall(query: str) -> str:
 vector_pod.recall = _vector_recall
 
 
+def _voice_begin(key):
+    with _voice_lock:
+        old = _voice_state.pop(key, None) or {"seq": 0, "pending": [], "edit": {}}
+        _voice_state[key] = {"seq": old["seq"] + 1, "pending": [], "edit": {}}
+        while len(_voice_state) > VOICE_CLIENTS:
+            del _voice_state[next(iter(_voice_state))]
+        return old["seq"] + 1, old["pending"], old["edit"]
+
+
+MORE = " There is more to this than I said out loud. Open Rosie to read all of it."
+
+
+def held_back(pending):
+    # board #4493 why-cards-show-everything
+    return any(p.get("unsaid") for p in pending or [])
+
+
+def _voice_hold(key, seq, pending=(), edit=None):
+    with _voice_lock:
+        state = _voice_state.get(key)
+        if state and state["seq"] == seq:
+            state["pending"], state["edit"] = list(pending), dict(edit or {})
+
+
 @app.post("/api/voice")
-def voice_turn(v: VoiceIn):
+def voice_turn(v: VoiceIn, request: Request):
     said = re.sub(r"[^a-z' ]", "", v.text.lower()).strip()
-    global _voice_pending, _voice_edit
     if not v.ephemeral and vector_pod.heard_same(v.text):
         return {"reply": "", "pending": [], "skipped": "Vector is answering this one."}
     if v.ephemeral:
@@ -540,24 +648,26 @@ def voice_turn(v: VoiceIn):
         for p in pending:
             actions.cancel(p["token"])
         return {"reply": reply, "pending": []}
-    if _voice_edit:
-        e, _voice_edit = _voice_edit, {}
+    key = (request.client.host if request.client else "", request.headers.get("user-agent", ""))
+    seq, held, e = _voice_begin(key)
+    if e:
         if said in NO:
             return {"reply": "Okay, cancelled.", "pending": []}
         import phone
         q = phone.send_sms(e["to"], v.text.strip())
         if q.get("status") == "needs_confirmation":
-            _voice_pending = [q["token"]]
-            return {"reply": q["summary"] + ". Say send, change, or cancel.", "pending": [{"token": q["token"], "summary": q["summary"]}]}
+            _voice_hold(key, seq, [q["token"]])
+            shown_card = actions.with_detail([{"token": q["token"], "summary": q["summary"]}])
+            return {"reply": q["summary"] + "." + (MORE if held_back(shown_card) else "") + " Say send, change, or cancel.", "pending": shown_card}
         return {"reply": q.get("error", "That did not work."), "pending": []}
-    if _voice_pending:
-        tokens, _voice_pending = _voice_pending, []
+    if held:
+        tokens = held
         if said in CHANGE:
             p = actions._pending.get(tokens[0], {}).get("payload", {})
             if p.get("name") == "phone_send_sms":
                 for t in tokens:
                     actions.cancel(t)
-                _voice_edit = {"to": p["args"]["to"]}
+                _voice_hold(key, seq, edit={"to": p["args"]["to"]})
                 return {"reply": "Okay. What should it say?", "pending": []}
         if said in YES:
             res = [actions.confirm(t) for t in tokens]
@@ -587,15 +697,15 @@ def voice_turn(v: VoiceIn):
             r = _run_turn(cid, text, voice=True, shown=v.text, untrusted=bool(sel))
     except gcal.LoginExpired as e:
         return {"reply": str(e), "pending": []}
-    _voice_pending = [p["token"] for p in r.get("pending", [])]
+    tokens = [p["token"] for p in r.get("pending", [])]
     reply = r["reply"]
     auto = next((p for p in r.get("pending", []) if p.get("auto")), None)
-    if _voice_pending and auto and len(r["pending"]) == 1:
-        _voice_pending = []
+    if tokens and auto and len(r["pending"]) == 1 and not held_back(r["pending"]):
         return {"reply": auto["summary"] + ".", "pending": r["pending"], "auto": {"token": auto["token"], "window_ms": 3000}}
-    if _voice_pending:
-        sms = any(actions._pending.get(t, {}).get("payload", {}).get("name") == "phone_send_sms" for t in _voice_pending)
-        reply = "; ".join(p["summary"] for p in r.get("pending", [])) + (". Say send, change, or cancel." if sms else ". Say yes to do it, or no to cancel.")
+    if tokens:
+        _voice_hold(key, seq, tokens)
+        sms = any(actions._pending.get(t, {}).get("payload", {}).get("name") == "phone_send_sms" for t in tokens)
+        reply = "; ".join(p["summary"] for p in r.get("pending", [])) + "." + (MORE if held_back(r["pending"]) else "") + (" Say send, change, or cancel." if sms else " Say yes to do it, or no to cancel.")
     return {"reply": reply, "pending": r.get("pending", [])}
 
 
@@ -788,8 +898,8 @@ async def transcribe(audio: UploadFile = File(...)):
     import asyncio
     import subprocess
     import numpy as np
-    data = await audio.read()
-    if len(data) > 50_000_000:
+    data = await audio.read(BODY_LIMITS["/api/transcribe"] + 1)
+    if len(data) > BODY_LIMITS["/api/transcribe"]:
         return JSONResponse(status_code=413, content={"detail": "audio too large"})
 
     def work():
@@ -841,6 +951,9 @@ def _winsize(fd, rows, cols):
 
 @app.websocket("/ws/term/{name}")
 async def term_ws(ws: WebSocket, name: str):
+    if hosts.problem(ws.headers.getlist("host")):
+        await ws.close(code=4403)
+        return
     cookie = ws.cookies.get("assistant_session", "")
     if not _logged_in(cookie):
         await ws.close(code=4401)

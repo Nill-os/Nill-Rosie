@@ -49,12 +49,25 @@ def _plural(n, word):
     return f"{n} {word}" + ("" if n == 1 else "s")
 
 
+def _overlaps(timed):
+    at = dt.datetime.fromisoformat
+    ordered = sorted(timed, key=lambda e: at(e["start"]))
+    return [(a, b) for i, a in enumerate(ordered) for b in ordered[i + 1:] if at(b["start"]) < at(a["end"])]
+
+
+def _span(e):
+    return f"{e['title']} ({e['start'][11:16]} to {e['end'][11:16]})"
+
+
 def build_text(day: dt.date | None = None) -> str:
     day = day or workflows.today()
     mem = workflows.read_memfile()
     cal_error = ""
+    all_day = []
     try:
-        cal = [e for e in gcal.events_on(day) if not e["all_day"]]
+        events = gcal.events_on(day)
+        cal = [e for e in events if not e["all_day"]]
+        all_day = [e for e in events if e["all_day"]]
     except gcal.LoginExpired as e:
         cal, cal_error = [], str(e)
     except Exception as e:  # board #715 why-brief-without-calendar
@@ -79,8 +92,13 @@ def build_text(day: dt.date | None = None) -> str:
         cands.append({"title": e["title"], "reason": f"on your calendar at {e['start'][11:16]}"})
     top = cands[:3]
 
-    summary = (f"{day:%A}: {_plural(len(cal), 'event')}, {_plural(len(open_today), 'task')} due today, {len(overdue)} overdue."
-               if (cal or open_today or overdue) else f"{day:%A}: nothing scheduled, nothing overdue. Your day is open.")
+    counts = f"{_plural(len(open_today), 'task')} due today, {len(overdue)} overdue."
+    if cal_error:
+        summary = f"{day:%A}: calendar not checked, {counts}"
+    elif cal or all_day or open_today or overdue:
+        summary = f"{day:%A}: {_plural(len(cal) + len(all_day), 'event')}, {counts}"
+    else:
+        summary = f"{day:%A}: nothing scheduled, nothing overdue. Your day is open."
     hr = dt.datetime.now(gcal.TZ).hour
     greet = "Good morning" if hr < 12 else ("Good afternoon" if hr < 17 else "Good evening")
     iso = day.isocalendar()
@@ -96,8 +114,11 @@ def build_text(day: dt.date | None = None) -> str:
         L.append("")
     if cal_error:
         L += [f"**Calendar** — {cal_error}", ""]
-    elif cal:
-        L += ["**Calendar**"] + [f"- {e['start'][11:16]} {e['title']}" for e in cal[:12]] + [""]
+    elif cal or all_day:
+        L += ["**Calendar**"] + [f"- All day: {e['title']}" for e in all_day] + [f"- {e['start'][11:16]} {e['title']}" for e in cal] + [""]
+        clashes = _overlaps(cal)
+        if clashes:
+            L += ["**Overlaps**"] + [f"- {_span(a)} and {_span(b)}" for a, b in clashes] + [""]
     else:
         L += ["**Calendar** — nothing scheduled", ""]
     if open_today:

@@ -82,6 +82,7 @@ public class WakeService extends Service {
     }
 
     private volatile boolean stop = false;
+    private volatile boolean deaf = false;
     private Thread loop;
     private PowerManager.WakeLock lock;
 
@@ -99,11 +100,7 @@ public class WakeService extends Service {
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Hey Rosie", NotificationManager.IMPORTANCE_LOW));
         NotificationManager nm2 = nm;
         nm2.createNotificationChannel(new NotificationChannel("wake_heard", "Rosie heard you", NotificationManager.IMPORTANCE_HIGH));
-        PendingIntent stopPi = PendingIntent.getService(this, 1, new Intent(this, WakeService.class).setAction(STOP), PendingIntent.FLAG_IMMUTABLE);
-        PendingIntent open = PendingIntent.getActivity(this, 2, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
-        Notification n = new Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("Rosie is listening for \"Hey Rosie\"")
-                .setContentText("Heard on this phone only. Use the button to turn it off.").setContentIntent(open).setOngoing(true)
-                .addAction(new Notification.Action.Builder(null, "Turn off Hey Rosie", stopPi).build()).build();
+        Notification n = status(!deaf);
         try {
             if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE); else startForeground(1, n);
         } catch (Throwable t) {  // board #693 why-stop-not-restart-loop
@@ -129,6 +126,7 @@ public class WakeService extends Service {
             }, "converse").start();
         }
         if (loop == null && wakeOn) {
+            if (deaf) { deaf = false; nm.notify(1, status(true)); }
             if (sensors == null) {
                 sensors = (android.hardware.SensorManager) getSystemService(SENSOR_SERVICE);
                 android.hardware.Sensor prox = sensors.getDefaultSensor(android.hardware.Sensor.TYPE_PROXIMITY);
@@ -166,7 +164,52 @@ public class WakeService extends Service {
         for (String k : kids) copyAssets(am, from + "/" + k, new File(to, k));
     }
 
+    private Notification status(boolean listening) {
+        PendingIntent stopPi = PendingIntent.getService(this, 1, new Intent(this, WakeService.class).setAction(STOP), PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent open = PendingIntent.getActivity(this, 2, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle(listening ? "Rosie is listening for \"Hey Rosie\"" : "Hey Rosie is not listening right now")
+                .setContentText(listening ? "Heard on this phone only. Use the button to turn it off." : "Something went wrong. It tries again, or open Rosie.").setContentIntent(open).setOngoing(true)
+                .addAction(new Notification.Action.Builder(null, "Turn off Hey Rosie", stopPi).build()).build();
+    }
+
+    private void onMain(Runnable r) {
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> { if (!stop) r.run(); });
+    }
+
     private void listen() {
+        int failed = 0;
+        try {
+            while (!stop) {
+                long began = android.os.SystemClock.elapsedRealtime();
+                try { hear(); } catch (Throwable t) { Log.e("Rosie", "wake listener stopped: " + t); }
+                if (stop) break;
+                failed = Retry.count(failed, android.os.SystemClock.elapsedRealtime() - began);
+                long delay = Retry.delay(failed++);
+                deaf = true;
+                running = false;
+                if (delay < 0) { giveUp(); break; }
+                onMain(() -> ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(1, status(false)));
+                for (long left = delay; left > 0 && !stop; left -= 200) android.os.SystemClock.sleep(200);
+            }
+        } finally {
+            running = false;
+            loop = null;
+            if (lock != null && lock.isHeld()) lock.release();
+        }
+    }
+
+    private void giveUp() {
+        Log.e("Rosie", "wake listener gave up");
+        onMain(() -> {
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            PendingIntent open = PendingIntent.getActivity(this, 5, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+            nm.notify(3, new Notification.Builder(this, "wake_heard").setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("Hey Rosie stopped listening")
+                    .setContentText("Tap to open Rosie and start it again.").setContentIntent(open).setAutoCancel(true).build());
+            if (sessionActive) nm.notify(1, status(false)); else stopSelf();
+        });
+    }
+
+    private void hear() throws Exception {
         Model model = null; Recognizer rec = null; AudioRecord mic = null;
         try {
             model = new Model(modelDir(this).getAbsolutePath());
@@ -205,6 +248,7 @@ public class WakeService extends Service {
                     mic = MicRoute.record(this, 16000);
                     if (mic.getState() != AudioRecord.STATE_INITIALIZED) { mic.release(); mic = null; MicRoute.release(this); Thread.sleep(2000); continue; }
                     mic.startRecording();
+                    if (deaf) { deaf = false; running = true; onMain(() -> ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(1, status(true))); }
                     rec.reset();
                     silentFrames = 0;
                 }
@@ -234,15 +278,10 @@ public class WakeService extends Service {
                     coolUntil = System.currentTimeMillis() + 1500;
                 }
             }
-        } catch (Throwable t) {
-            android.util.Log.e("Rosie", "wake listener stopped: " + t);
         } finally {
             if (mic != null) { try { mic.stop(); } catch (Exception ignored) { } mic.release(); MicRoute.release(this); }
             if (rec != null) rec.close();
             if (model != null) model.close();
-            running = false;
-            loop = null;
-            if (lock != null && lock.isHeld()) lock.release();
         }
     }
 

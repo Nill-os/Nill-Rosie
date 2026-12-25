@@ -144,9 +144,7 @@ def tune(model=None, log=print) -> dict:
             result = {"num_ctx": min(DEFAULT_CTX, top), "fits": False, "total_mb": total,
                       "note": "too big for the GPU even with a small context: part of it runs on the CPU (slower)"}
     result["tuned_at"] = dt.datetime.now().isoformat(timespec="minutes")
-    cfg = config.load()
-    cfg.setdefault("ctx", {})[model] = result
-    config.save(cfg)
+    config.update(lambda cfg: cfg.setdefault("ctx", {}).update({model: result}))
     push()
     log(f"Saved: {result['num_ctx']:,} tokens" + (" with every layer on the GPU." if result.get("num_gpu") else "."))
     synced = sync_agent_zero(model)

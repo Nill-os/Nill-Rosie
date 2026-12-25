@@ -2,6 +2,7 @@ import asyncio
 import base64
 import json
 import logging
+import os
 import re
 import threading
 import time
@@ -50,6 +51,13 @@ def servers() -> dict:
     return out
 
 
+def _env() -> dict:
+    import pc_tools
+    path = os.environ.get("PATH", "")
+    mine = str(HOME / ".local" / "bin")
+    return {**pc_tools.gui_env(), "PATH": path if mine in path.split(os.pathsep) else mine + os.pathsep + path}
+
+
 def _transport(s: dict):
     if s.get("url"):
         from mcp.client.streamable_http import streamable_http_client
@@ -59,7 +67,7 @@ def _transport(s: dict):
         token = Path(s["token_file"]).expanduser().read_text(encoding="utf-8").strip()
         return streamable_http_client(s["url"], http_client=create_mcp_http_client(headers={"Authorization": "Bearer " + token}))
     from mcp.client.stdio import StdioServerParameters, stdio_client
-    return stdio_client(StdioServerParameters(command=s["command"], args=list(s.get("args") or [])))
+    return stdio_client(StdioServerParameters(command=s["command"], args=list(s.get("args") or []), env=_env()))
 
 
 async def _serve(name: str, s: dict, q: asyncio.Queue, ready: asyncio.Future):

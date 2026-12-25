@@ -4,12 +4,13 @@
 const _f = window.fetch.bind(window);
 let loginP = null;
 async function doLogin() {
+  let note = '';
   for (let i = 0; i < 3; i++) {
-    const code = prompt('Enter your access code (like ABCD-EFGH-JKMN):');
+    const code = await ask('Sign in', '', { label: 'Access code (like ABCD-EFGH-JKMN)', ok: 'Sign in', note });
     if (!code) return false;
     const l = await _f('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
     if (l.ok) return true;
-    alert((await l.json()).error || 'Wrong code');
+    note = (await l.json().catch(() => ({}))).error || 'That code did not work. Try again.';
   }
   return false;
 }
@@ -23,10 +24,12 @@ window.fetch = async (u, o) => {
 };
 
 const $ = (s, r = document) => r.querySelector(s);
+const LINK_KINDS = ['http:', 'https:', 'mailto:', 'tel:', 'blob:'];
+function safeHref(v) { try { return LINK_KINDS.includes(new URL(v, location.href).protocol); } catch (e) { return false; } }
 function h(tag, attrs, ...kids) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
-    if (v == null || v === false) continue;
+    if (v == null || v === false || (k === 'href' && !safeHref(v))) continue;
     if (k === 'class') e.className = v;
     else if (k === 'html') e.innerHTML = v;
     else if (k.startsWith('on')) e[k] = v;
@@ -37,9 +40,13 @@ function h(tag, attrs, ...kids) {
   return e;
 }
 async function J(url, opts) {
-  const r = await fetch(url, opts);
+  let r;
+  try { r = await fetch(url, opts); } catch (e) {
+    if (e && e.name === 'AbortError') throw e;
+    throw Object.assign(new Error('Couldn\'t reach Rosie. Check that it is running.'), { api: true });
+  }
   let d = null; try { d = await r.json(); } catch (e) { }
-  if (!r.ok) throw new Error((d && d.error) || ('HTTP ' + r.status));
+  if (!r.ok) throw Object.assign(new Error((d && d.error) || ('HTTP ' + r.status)), { api: true, status: r.status, data: d });
   return d;
 }
 const jopt = (m, b) => ({ method: m, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b || {}) });
@@ -53,39 +60,81 @@ const store = {
   del(k) { try { localStorage.removeItem(k); } catch (e) { } },
 };
 function fmt(x) {
-  x = String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  x = String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   x = x.replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>').replace(/`([^`\n]+)`/g, '<code>$1</code>');
   x = x.replace(/^### (.+)$/gm, '<b style="font-size:1.05em">$1</b>');
   x = x.replace(/^## (.+)$/gm, '<b style="font-size:1.15em;display:block;margin:8px 0 4px">$1</b>');
   x = x.replace(/^# (.+)$/gm, '<b style="font-size:1.25em;display:block;margin:10px 0 4px">$1</b>');
-  x = x.replace(/^\[([^\]]+)\]\(([^)]+)\)/gm, '<a href="$2" target="_blank" rel="noopener" style="color:var(--acc)">$1</a>');
+  x = x.replace(/^\[([^\]]+)\]\(([^)]+)\)/gm, (m, label, url) => /^(https?:\/\/|#\/|\/(?!\/))[^\\<\x00-\x1f\x7f]*$/i.test(url) ? `<a href="${url.replace(/\[/g, '&#91;').replace(/\]/g, '&#93;')}" target="_blank" rel="noopener" style="color:var(--acc)">${label}</a>` : m);
   return x;
 }
 const mdNode = (t) => h('div', { class: 'md', html: fmt(t) });
 function todayISO() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
-function toast(msg, bad) { const d = h('div', { class: bad ? 'bad' : '' }, msg); $('#toast').append(d); setTimeout(() => d.remove(), 3600); }
-const btn = (label, cls, fn, type) => h('button', { class: 'btn ' + (cls || ''), type: type || 'button', onclick: fn }, label);
+function toast(msg, bad) { const d = h('div', { class: bad ? 'bad' : '' }, msg); $('#toast').append(d); setTimeout(() => d.remove(), bad ? 8000 : 3600); }
+window.addEventListener('unhandledrejection', (e) => {
+  const er = e.reason;
+  if (!er || !er.api) return;
+  e.preventDefault();
+  if (!Array.from($('#toast').children).some((c) => c.textContent === er.message)) toast(er.message, 1);
+});
+const ICON_NAMES = { '✎': 'Rename', '🗑': 'Delete', '×': 'Remove', '✕': 'Close', '−': 'Smaller', '+': 'Bigger', '＋': 'Add' };
+const btn = (label, cls, fn, type) => h('button', { class: 'btn ' + (cls || ''), type: type || 'button', onclick: fn, 'aria-label': ICON_NAMES[label] }, label);
 const confirm2 = (msg) => modal('Confirm', msg, { ok: 'Yes', cancel: 'Cancel' });
-function modal(title, body, { ok = 'Close', cancel = null } = {}) {
+let dialogs = 0;
+function modal(title, body, { ok = 'Close', cancel = null, focus = null } = {}) {
   return new Promise((res) => {
     const bg = h('div', { class: 'modalbg' });
-    const done = (v) => { bg.remove(); res(v); };
-    bg.append(h('div', { class: 'modal', role: 'dialog' }, h('div', { class: 'mh' }, title), h('div', { class: 'mb' }, body),
-      h('div', { class: 'mf' }, cancel ? btn(cancel, 'dim', () => done(false)) : null, btn(ok, '', () => done(true)))));
+    const back = document.activeElement, id = 'dlg' + (++dialogs), app = $('#app');
+    const done = (v) => {
+      bg.remove();
+      if (app && !document.querySelector('.modalbg')) app.inert = false;
+      if (back && back.isConnected && back.focus) back.focus();
+      res(v);
+    };
+    const yes = btn(ok, '', () => done(true)), no = cancel ? btn(cancel, 'dim', () => done(false)) : null;
+    bg.append(h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': id }, h('div', { class: 'mh', id }, title), h('div', { class: 'mb' }, body),
+      h('div', { class: 'mf' }, no, yes)));
     bg.onclick = (e) => { if (e.target === bg) done(false); };
+    bg.onkeydown = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); done(false); }
+      else if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); done(true); }
+    };
     document.body.append(bg);
+    if (app) app.inert = true;
+    (focus || no || yes).focus();
   });
+}
+function ask(title, value = '', { label = title, ok = 'Save', note = '' } = {}) {
+  const input = h('input', { value: value || '', 'aria-label': label, style: 'width:100%;margin-top:6px' });
+  const body = h('div', {}, note ? h('div', { class: 'err', role: 'alert' }, note) : null, h('label', {}, label, input));
+  return modal(title, body, { ok, cancel: 'Cancel', focus: input }).then((v) => (v ? input.value : null));
 }
 function popMenu(anchor, items) {
   document.querySelectorAll('.menu').forEach((m) => m.remove());
   const r = anchor.getBoundingClientRect();
   const m = h('div', { class: 'menu' }, items.map((i) => h('button', { class: i.bad ? 'bad' : '', onclick: () => { m.remove(); i.fn(); } }, i.label)));
+  m.onkeydown = (e) => {
+    const all = [...m.children], at = all.indexOf(document.activeElement), step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (step) { e.preventDefault(); all[(at + step + all.length) % all.length].focus(); }
+    else if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); m.remove(); anchor.focus(); }
+  };
   document.body.append(m);
   const w = m.offsetWidth, hh = m.offsetHeight;
   m.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
   m.style.top = (r.bottom + hh > innerHeight ? Math.max(8, r.top - hh) : r.bottom) + 'px';
+  if (m.firstChild) m.firstChild.focus();
   setTimeout(() => document.addEventListener('click', () => m.remove(), { once: true }), 0);
 }
+const loading = () => h('div', { class: 'loading', role: 'status' }, 'Loading…');
+const emptyState = (text, action) => h('div', { class: 'emptystate' }, h('div', {}, text), action || null);
+function plain(error) {
+  const m = String((error && error.message) || error);
+  if (/^HTTP 5/.test(m)) return 'Rosie hit a problem while answering (error ' + m.slice(5) + ').';
+  if (m === 'HTTP 404') return 'Rosie could not find that (error 404).';
+  if (/failed to fetch|networkerror|load failed/i.test(m)) return DOWN;
+  return m;
+}
+const errorState = (error, retry) => h('div', { class: 'errorstate', role: 'alert' }, h('b', {}, 'Something went wrong'), h('div', {}, plain(error)), retry ? btn('Try again', '', retry) : null);
 const keepScroll = async (f) => { const y = $('#view').scrollTop; await f(); $('#view').scrollTop = y; };
 const DOWN = 'Can\'t reach the assistant. Is the PC on?';
 
@@ -101,15 +150,16 @@ t.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !
 
 function setHeader(title, actions) { $('#ttl').textContent = title; $('#actions').replaceChildren(...(actions || [])); }
 function show(...nodes) { $('#view').replaceChildren(h('div', { class: 'page' }, ...nodes)); $('#view').scrollTop = 0; }
-const NAV = [['-', ''], ['home', '💬', 'Chat'], ['resale', '📡', 'Resale'], ['memory', '◈', 'Memory'], ['paper', '📰', 'Paper'],
+const NAV = [['-', ''], ['home', '💬', 'Chat'], ['today', '◎', 'Today'], ['resale', '📡', 'Resale'], ['memory', '◈', 'Memory'], ['paper', '📰', 'Paper'],
   ['corner', '❀', "Rosie's corner"],
-  ['-', 'More'], ['inbox', '🔔', 'Inbox'], ['calendar', '▦', 'Calendar'], ['tasks', '✓', 'Tasks'], ['mail', '📧', 'Mail'],
+  ['-', 'More'], ['inbox', '🔔', 'Inbox'], ['queue', '≡', 'Work queue'],
+  ['calendar', '▦', 'Calendar'], ['tasks', '✓', 'Tasks'], ['mail', '📧', 'Mail'],
   ['study', '📚', 'Study'], ['lifequest', '★', 'Life Quest'], ['brief', '☀', 'Morning'], ['projects', '🧭', 'Projects'],
-  ['meetings', '🎙', 'Meetings'], ['notes', '✎', 'Notes'], ['jobhunt', '💼', 'Job Hunt'],
+  ['meetings', '🎙', 'Meetings'], ['notes', '✎', 'Notes'],
   ['agentzero', '🧠', 'Agent Zero'], ['skills', '✦', 'Skills'], ['vector', '🤖', 'Vector'],
   ['-', 'System'], ['deck', '◫', 'Agent Deck'],
   ['-', ''], ['settings', '⚙', 'Settings']];
-const TABS = { home: [['home', 'Chat'], ['chats', 'Chats']], brief: [['brief', 'Morning'], ['paper', 'Morning Paper']], memory: [['memory', 'Memory'], ['graph', 'Memory graph']],
+const TABS = { home: [['home', 'Chat'], ['chats', 'Chats']], queue: [['queue', 'Work queue'], ['schedules', 'Schedules']], brief: [['brief', 'Morning'], ['paper', 'Morning Paper']], memory: [['memory', 'Memory'], ['graph', 'Memory graph']],
   deck: [['deck', 'Agent Deck'], ['servers', 'Servers'], ['jobs', 'Jobs'], ['tokens', 'Tokens'], ['claudetasks', 'Claude Tasks'], ['terminal', 'Terminal']] };
 const TAB_GROUP = {}; for (const [g, list] of Object.entries(TABS)) for (const [k] of list) TAB_GROUP[k] = g;
 let menuLayout = [];
@@ -285,8 +335,8 @@ function navFold(label) {
 const navActive = () => { const n = (location.hash.replace(/^#\/?/, '') || 'home').split('/')[0].replace('chat', ''); return TAB_GROUP[n] || n; };
 function renderNeedOk() {
   const b = $('#needok'); if (!b) return;
-  b.hidden = !approveCount; b.textContent = approveCount + ' need' + (approveCount === 1 ? 's' : '') + ' your OK';
-  b.title = 'Open the Inbox to approve or dismiss'; b.onclick = () => go('#/inbox');
+  b.hidden = !approveCount; b.replaceChildren(approveCount + ' ', h('span', { class: 'long' }, 'need' + (approveCount === 1 ? 's' : '') + ' your OK'), h('span', { class: 'short' }, 'to OK'));
+  b.title = 'Open the Inbox to approve or dismiss'; b.setAttribute('aria-label', approveCount + ' need' + (approveCount === 1 ? 's' : '') + ' your OK'); b.onclick = () => go('#/inbox');
 }
 function renderNav(active) {
   renderNeedOk();
@@ -299,6 +349,7 @@ function renderNav(active) {
     k === 'study' && studyDue ? h('span', { class: 'cnt', style: 'background:var(--acc);color:#000', title: 'Flash cards due' }, studyDue) : null)));
 }
 function go(hash) { if (location.hash === hash) route(); else location.hash = hash; }
+window.addEventListener('rosie-bridge', () => { const [page, part] = location.hash.replace(/^#\/?/, '').split('/'); if (page === 'settings') VIEWS.settings(part); });
 window.addEventListener('hashchange', async () => {
   if (dirty && !await confirm2('Discard unsaved changes?')) { history.replaceState(null, '', prevHash || '#/home'); return; }
   dirty = false; prevHash = location.hash; route();
@@ -319,7 +370,7 @@ async function route() {
   try {
     if (inChat) await showChat(arg); else await (VIEWS[name] || VIEWS.home)(arg);
   } catch (e) {
-    if (!inChat) show(h('div', { class: 'err' }, 'Something went wrong: ' + e.message));
+    if (!inChat) show(errorState(e, route));
   }
   drawChats();
 }
@@ -363,7 +414,7 @@ function drawChats() {
 }
 function chatMenu(c, anchor) {
   popMenu(anchor, [
-    { label: '✎ Rename', fn: async () => { const v = prompt('Rename chat:', c.title); if (!v) return; await patch('/api/chats/' + c.id, { title: v }); if (c.id === chatId) { chatTitle = v; setChatHeader(); } refreshSide(); } },
+    { label: '✎ Rename', fn: async () => { const v = await ask('Rename chat', c.title); if (!v) return; await patch('/api/chats/' + c.id, { title: v }); if (c.id === chatId) { chatTitle = v; setChatHeader(); } refreshSide(); } },
     { label: '→ Move to space…', fn: () => popMenu(anchor, [...(sideData.spaces || []).map((s) => ({ label: s, fn: async () => { await patch('/api/chats/' + c.id, { space: s }); if (c.id === chatId) { chatSpace = s; setChatHeader(); } refreshSide(); } })),
       { label: 'Inbox (no space)', fn: async () => { await patch('/api/chats/' + c.id, { clear_space: true }); if (c.id === chatId) { chatSpace = null; setChatHeader(); } refreshSide(); } }]) },
     { label: '🗑 Delete', bad: true, fn: async () => { if (!await confirm2('Delete this chat for good?')) return; await del('/api/chats/' + c.id); if (c.id === chatId) newChat(); refreshSide(); } },
@@ -431,13 +482,13 @@ window.startTraining = () => {
 const VIEWS = {};
 function taskRow(tk, onChange) {
   const late = !tk.done && tk.due < todayISO();
-  return h('div', { class: 'item' + (tk.done ? ' done' : '') + (late ? ' over' : '') },
+  return h('div', { class: 'item taskrow' + (tk.done ? ' done' : '') + (late ? ' over' : '') },
     h('button', { class: 'check' + (tk.done ? ' on' : ''), 'aria-label': tk.done ? 'Mark not done' : 'Mark done', onclick: async () => {
       try { Object.assign(tk, await post(`/api/tasks/${tk.id}/done`, { done: !tk.done })); onChange(); } catch (e) { toast(e.message, 1); } } }, tk.done ? '✓' : ''),
     h('div', { class: 'tx', role: 'button', tabindex: '0', title: 'Details', style: 'cursor:pointer', onclick: () => taskDetails(tk, onChange),
       onkeydown: (e) => { if (e.key === 'Enter') taskDetails(tk, onChange); } }, tk.title),
     h('button', { class: 'chip' + (late ? ' bad' : ''), title: 'Change due date', onclick: async () => {
-      const v = prompt('Move to (today, tomorrow, friday, or 2026-10-09):', tk.due); if (!v) return;
+      const v = await ask('Move task', tk.due, { label: 'New date (today, tomorrow, friday, or 2026-10-09)', ok: 'Move' }); if (!v) return;
       try { await post(`/api/tasks/${tk.id}/move`, { due: v }); onChange(); } catch (e) { toast(e.message, 1); } } }, tk.due === todayISO() ? 'today' : tk.due),
     h('button', { class: 'x', 'aria-label': 'Delete task', onclick: async () => { if (!await confirm2('Delete this task?')) return; await del(`/api/tasks/${tk.id}`); onChange(); } }, '✕'));
 }
@@ -479,16 +530,19 @@ async function runRoutine(name, label) {
   try { const r = await post('/api/routine/' + name); await modal(label, r.text); await refreshSide(); VIEWS.home(); } catch (e) { toast(e.message, 1); }
 }
 
+const calendarDown = (error) => /^(Not logged in to Google|Google login expired)/.test(error)
+  ? h('div', { class: 'calnote' }, h('span', {}, 'Google Calendar is not connected'), btn('Settings', 'sm', () => go('#/settings')))
+  : errorState(error, route);
 VIEWS.home = async () => {
   setHeader('Home', [btn('＋ New chat', 'sm pur', () => newChat())]);
-  show(h('div', { class: 'muted' }, 'Loading…'));
+  show(loading());
   const d = await J('/api/home');
   const again = () => keepScroll(() => VIEWS.home());
-  const ask = h('input', { placeholder: 'Ask me anything…', 'aria-label': 'Ask anything', id: 'homeask' });
+  const question = h('input', { placeholder: 'Ask me anything…', 'aria-label': 'Ask anything', id: 'homeask' });
   const hero = h('div', { class: 'card wide' },
     h('div', { style: 'font-size:calc(18px*var(--ts,1));color:#fff;margin-bottom:4px' }, d.date.pretty),
     h('div', { class: 'muted', style: 'margin-bottom:12px' }, `Day ${d.date.day_of_year} · Week ${d.date.week} · ${d.date.time}`),
-    h('form', { class: 'form', onsubmit: (e) => { e.preventDefault(); const v = ask.value.trim(); if (!v) return; newChat(); send(v); } }, ask, btn('Ask', 'pur', null, 'submit')),
+    h('form', { class: 'form', onsubmit: (e) => { e.preventDefault(); const v = question.value.trim(); if (!v) return; newChat(); send(v); } }, question, btn('Ask', 'pur', null, 'submit')),
     h('div', { class: 'home-actions' },
       btn('☀ Start my day', '', () => { newChat(); runCmd('start'); }), btn('🔄 Sync notes', 'dim', () => runRoutine('sync', 'Sync')),
       btn('🌙 Wrap up', 'dim', () => runRoutine('wrap-up', 'Wrap up')), btn('🗣 Talk', 'ok', () => { newChat(); toggleTalk(); })));
@@ -498,15 +552,15 @@ VIEWS.home = async () => {
       : [h('div', { class: 'empty' }, 'No brief yet today. It is made automatically each morning; you can make it now.'),
         btn('Generate today\'s brief', '', async () => { toast('Making your brief…'); try { await post('/api/briefs/generate', {}); refreshSide(); again(); } catch (e) { toast(e.message, 1); } })]);
   const nowNext = h('div', { class: 'card' }, h('h3', {}, 'Now / next'),
-    d.calendar_error ? h('div', { class: 'err' }, d.calendar_error) : [
-      h('div', {}, h('span', { class: 'muted' }, 'NOW  '), d.right_now.length ? d.right_now.join(', ') : 'nothing scheduled'),
-      h('div', { style: 'margin-top:6px' }, h('span', { class: 'muted' }, 'NEXT '), d.next.length ? d.next.map((n) => `${n.time} ${n.title}`).join('  ·  ') : 'nothing else today')]);
+    d.calendar_error ? calendarDown(d.calendar_error) : [
+      h('div', {}, h('span', { class: 'muted' }, 'Now '), d.right_now.length ? d.right_now.join(', ') : 'nothing scheduled'),
+      h('div', { style: 'margin-top:6px' }, h('span', { class: 'muted' }, 'Next '), d.next.length ? d.next.map((n) => `${n.time} ${n.title}`).join('  ·  ') : 'nothing else today')]);
   const inboxCard = h('div', { class: 'card' }, h('h3', {}, 'Inbox & reminders', d.inbox_unread ? h('span', { class: 'chip', style: 'color:var(--pur);border-color:var(--pur)' }, d.inbox_unread + ' new') : null, h('a', { href: '#/inbox' }, 'Open →')),
-    d.inbox_items.length ? h('div', { class: 'list' }, d.inbox_items.map((i) => h('button', { class: 'item', style: 'text-align:left;cursor:pointer;background:var(--bg);border-left:3px solid var(--pur)', onclick: () => go(i.link || '#/inbox') }, h('span', { class: 'tx' }, i.title)))) : h('div', { class: 'empty' }, 'All caught up.'),
-    d.reminders.length ? h('div', { style: 'margin-top:8px' }, h('div', { class: 'muted' }, 'UPCOMING REMINDERS'), d.reminders.map((r) => h('div', {}, h('span', { class: 'time' }, r.due.slice(11, 16)), ' ', r.text))) : null,
+    d.inbox_items.length ? h('div', { class: 'list' }, d.inbox_items.map((i) => h('button', { class: 'item', style: 'text-align:left;cursor:pointer;border-left:3px solid var(--pur)', onclick: () => go(i.link || '#/inbox') }, h('span', { class: 'tx' }, i.title)))) : h('div', { class: 'empty' }, 'All caught up.'),
+    d.reminders.length ? h('div', { style: 'margin-top:8px' }, h('div', { class: 'muted' }, 'Upcoming reminders'), d.reminders.map((r) => h('div', {}, h('span', { class: 'time' }, r.due.slice(11, 16)), ' ', r.text))) : null,
     h('div', { style: 'margin-top:10px' }, remindForm(again)));
   const projCard = h('div', { class: 'card' }, h('h3', {}, 'Projects: next actions', h('a', { href: '#/projects' }, 'Open →')),
-    d.projects.length ? h('div', { class: 'list' }, d.projects.map((p) => h('button', { class: 'item', style: 'text-align:left;cursor:pointer;background:var(--bg)', onclick: () => go('#/projects') },
+    d.projects.length ? h('div', { class: 'list' }, d.projects.map((p) => h('button', { class: 'item', style: 'text-align:left;cursor:pointer', onclick: () => go('#/projects') },
       h('span', { class: 'tx' }, h('b', {}, p.project), h('span', { class: 'muted' }, '  ' + p.next_action)), p.stalled ? h('span', { class: 'chip bad' }, 'quiet ' + p.quiet_days + 'd') : null)))
       : h('div', { class: 'empty' }, 'No project next actions yet. Open Projects to import your folders and set one next step each.'));
   const tl = [...d.overdue, ...d.tasks_today];
@@ -514,18 +568,18 @@ VIEWS.home = async () => {
     tl.length ? h('div', { class: 'list' }, tl.slice(0, 8).map((x) => taskRow(x, again))) : h('div', { class: 'empty' }, 'Nothing due. Nice.'), tl.length > 8 ? h('div', { class: 'muted' }, `+${tl.length - 8} more`) : null,
     h('div', { style: 'margin-top:10px' }, taskAdd(again)));
   const calCard = h('div', { class: 'card' }, h('h3', {}, 'Calendar today', h('a', { href: '#/calendar' }, 'Week →')),
-    d.calendar_error ? h('div', { class: 'err' }, d.calendar_error) : [
+    d.calendar_error ? calendarDown(d.calendar_error) : [
       d.all_day.length ? h('div', { style: 'margin-bottom:6px' }, d.all_day.map((a) => h('span', { class: 'chip' }, a))) : null,
       d.calendar_today.length ? h('div', { class: 'list' }, d.calendar_today.map((e) => h('div', { class: 'item' }, h('span', { class: 'time' }, e.time), h('span', { class: 'tx' }, e.title)))) : h('div', { class: 'empty' }, 'Nothing scheduled today.')]);
   const wf = h('div', { class: 'card' }, h('h3', {}, 'Waiting on / focus', h('a', { href: '#/notes/memory.md' }, 'Edit →')),
     d.waiting_on.length ? h('div', { class: 'list' }, d.waiting_on.slice(0, 6).map((w) => h('div', { class: 'item' }, h('span', { class: 'tx' }, w)))) : h('div', { class: 'empty' }, 'Nothing you are waiting on.'),
-    d.focus.length ? h('div', { style: 'margin-top:8px' }, h('div', { class: 'muted' }, 'FOCUS'), d.focus.slice(0, 3).map((w) => h('div', {}, '• ' + w))) : null);
+    d.focus.length ? h('div', { style: 'margin-top:8px' }, h('div', { class: 'muted' }, 'Focus'), d.focus.slice(0, 3).map((w) => h('div', {}, '• ' + w))) : null);
   const cap = h('input', { placeholder: 'Jot a thought…', 'aria-label': 'Quick capture' });
   const scratch = h('div', { class: 'card' }, h('h3', {}, 'Scratch pad', h('a', { href: '#/notes/' + encodeURIComponent('Scratch Pad.md') }, 'Open →')),
     h('form', { class: 'form', onsubmit: async (e) => { e.preventDefault(); if (!cap.value.trim()) return; try { await post('/api/capture', { text: cap.value }); toast('Saved to scratch pad'); again(); } catch (er) { toast(er.message, 1); } } }, cap, btn('Add', 'pur', null, 'submit')),
     h('div', { class: 'muted', style: 'margin-top:8px' }, d.scratch.lines ? `${d.scratch.lines} unsorted note${d.scratch.lines === 1 ? '' : 's'}. Run Sync to turn them into tasks.` : 'Empty. Everything is sorted.'));
   const recent = h('div', { class: 'card' }, h('h3', {}, 'Recent chats'),
-    d.chats.length ? h('div', { class: 'list' }, d.chats.map((c) => h('button', { class: 'item', style: 'text-align:left;cursor:pointer;background:var(--bg)', onclick: () => go('#/chat/' + c.id) }, h('span', { class: 'tx' }, c.title), c.space ? h('span', { class: 'chip' }, c.space) : null))) : h('div', { class: 'empty' }, 'No chats yet.'));
+    d.chats.length ? h('div', { class: 'list' }, d.chats.map((c) => h('button', { class: 'item', style: 'text-align:left;cursor:pointer', onclick: () => go('#/chat/' + c.id) }, h('span', { class: 'tx' }, c.title), c.space ? h('span', { class: 'chip' }, c.space) : null))) : h('div', { class: 'empty' }, 'No chats yet.'));
   const sys = h('div', { class: 'card', id: 'syscard' }, h('h3', {}, 'System', h('a', { href: '#/settings' }, 'Settings →')), h('div', { class: 'muted' }, 'checking…'));
   const healthCard = d.health && d.health.bad && d.health.bad.length ? h('div', { class: 'card', style: 'border-color:var(--bad)' }, h('h3', {}, '⚠ Needs attention'), h('div', {}, d.health.bad.join(' · ')), h('div', { class: 'form', style: 'margin-top:10px' }, btn('See details', 'sm bad', () => go('#/settings')))) : null;
   show(h('div', { class: 'grid' }, healthCard, hero, briefCard, nowNext, inboxCard, projCard, tasksCard, calCard, wf, scratch, recent, sys));
@@ -589,8 +643,8 @@ function peerCard(pt, again) {
       h('span', { class: 'muted', style: 'font-size:calc(12px*var(--ts,1));white-space:nowrap' }, ago(new Date(r.created * 1000).toISOString()))))) : null);
 }
 
-function draftFlow(m) {
-  const ins = prompt('What should the reply say? (leave empty for a neutral draft)', ''); if (ins === null) return;
+async function draftFlow(m) {
+  const ins = await ask('Draft a reply', '', { label: 'What should the reply say? (leave empty for a neutral draft)', ok: 'Draft' }); if (ins === null) return;
   toast('Writing a draft…');
   post('/api/mail/draft', { account: m.account, id: m.id, instructions: ins }).then((r) => {
     const ta = h('textarea', { value: r.draft, style: 'width:100%;min-height:200px', 'aria-label': 'Draft reply' });
@@ -633,7 +687,7 @@ function organizeCard(again) {
 }
 VIEWS.mail = async () => {
   setHeader('Mail', []);
-  show(h('div', { class: 'muted' }, 'Loading…'));
+  show(loading());
   const d = await J('/api/mail');
   const again = () => keepScroll(() => VIEWS.mail());
   const check = async () => { toast('Checking mail… (can take a minute)'); try { const r = await post('/api/mail/check'); toast(`${r.new} new · ${r.flagged} flagged · ${r.proposals} suggestions`); again(); refreshSide(); } catch (e) { toast(e.message, 1); } };
@@ -664,7 +718,7 @@ VIEWS.mail = async () => {
 VIEWS.meetings = async () => {
   clearInterval(meetTimer);
   setHeader('Meetings', []);
-  show(h('div', { class: 'muted' }, 'Loading…'));
+  show(loading());
   const d = await J('/api/meetings');
   const again = () => keepScroll(() => VIEWS.meetings());
   const recent = h('div', { style: 'margin-top:16px' }, h('div', { class: 'dayhead' }, 'Recent · ' + d.recent.length),
@@ -719,25 +773,25 @@ async function discoverModal(again) {
 }
 VIEWS.projects = async (arg) => {
   setHeader('Projects', []);
-  show(h('div', { class: 'muted' }, 'Loading…'));
+  show(loading());
   if (arg) return projectDetail(+arg);
   const d = await J('/api/projects');
   const again = () => keepScroll(() => VIEWS.projects());
   const shown = d.projects.filter((p) => projFilter === 'all' || p.status === projFilter);
   show(h('div', { class: 'pagehead' }, h('h2', {}, 'Projects'), h('div', { class: 'sp' }),
       btn('Add my existing folders', 'sm dim', () => discoverModal(again)),
-      btn('＋ New project', 'pur', async () => { const n = prompt('Project name?'); if (!n) return; try { const p = await post('/api/projects', { name: n }); go('#/projects/' + p.id); } catch (e) { toast(e.message, 1); } })),
+      btn('＋ New project', 'pur', async () => { const n = await ask('New project', '', { label: 'Project name', ok: 'Create' }); if (!n) return; try { const p = await post('/api/projects', { name: n }); go('#/projects/' + p.id); } catch (e) { toast(e.message, 1); } })),
     h('div', { class: 'form', style: 'margin-bottom:14px' }, ['active', 'idea', 'paused', 'done', 'all'].map((f) => h('button', { class: 'chip', style: projFilter === f ? 'color:var(--acc);border-color:var(--acc)' : '', onclick: () => { projFilter = f; store.set('proj_filter', f); again(); } },
       f + (f === 'all' ? '' : ' · ' + d.projects.filter((p) => p.status === f).length)))),
     shown.length ? h('div', { class: 'grid' }, shown.map((p) => h('div', { class: 'card', style: 'cursor:pointer', onclick: () => go('#/projects/' + p.id) },
       h('h3', {}, p.name, h('span', { class: 'chip', style: 'margin-left:auto' }, p.status)),
-      p.next_action ? h('div', {}, h('span', { class: 'muted' }, 'NEXT  '), p.next_action) : h('div', { class: 'muted' }, 'No next action yet. Open it to set one small step.'),
+      p.next_action ? h('div', {}, h('span', { class: 'muted' }, 'Next: '), p.next_action) : h('div', { class: 'muted' }, 'No next action yet. Open it to set one small step.'),
       h('div', { class: 'form', style: 'margin-top:10px;gap:6px' }, p.area ? h('span', { class: 'chip' }, p.area) : null, gitChip(p.stats.git),
         h('span', { class: 'chip' }, p.stats.open_tasks + ' open task' + (p.stats.open_tasks === 1 ? '' : 's')), p.stats.milestones_total ? h('span', { class: 'chip' }, p.stats.milestones_done + '/' + p.stats.milestones_total + ' milestones') : null,
         p.stats.stalled ? h('span', { class: 'chip bad' }, 'quiet ' + p.stats.quiet_days + ' days') : null)))) : h('div', { class: 'empty' }, d.projects.length ? 'No projects in this filter.' : 'No projects yet. Tap "Add my existing folders" to pull in the repos you already have, or start a new one.'));
 };
 async function projectDetail(pid) {
-  let p; try { p = await J('/api/projects/' + pid); } catch (e) { show(h('div', { class: 'err' }, e.message)); return; }
+  let p; try { p = await J('/api/projects/' + pid); } catch (e) { show(errorState(e, route)); return; }
   setHeader(p.name, [btn('← All projects', 'sm dim', () => go('#/projects'))]);
   const again = () => keepScroll(() => projectDetail(pid));
   const save = async (obj) => { try { await patch('/api/projects/' + pid, obj); toast('Saved'); } catch (e) { toast(e.message, 1); again(); } };
@@ -773,7 +827,7 @@ async function projectDetail(pid) {
         h('div', { class: 'form', style: 'margin-top:8px' }, gitChip(p.stats.git), p.folder ? btn('Open folder', 'sm dim', async () => { const r = await post(`/api/projects/${pid}/open`); toast(r.error || 'Opened on your desktop'); }) : null),
         p.folder ? h('div', { style: 'margin-top:10px' }, h('div', { class: 'muted', style: 'margin-bottom:6px' }, 'Launch an AI agent in this folder (it asks its own permissions; you answer them in the Terminal):'),
           h('div', { class: 'form' }, agentSel, agentTask, btn('Launch', 'ok', async () => { try { const r = await post('/api/terminals', { kind: 'agent', agent: agentSel.value, folder: p.folder, task: agentTask.value }); go('#/terminal/' + r.name); } catch (e) { toast(e.message, 1); } }))) : null,
-        p.sessions.length ? h('div', { style: 'margin-top:10px' }, h('div', { class: 'muted' }, 'RUNNING HERE'), p.sessions.map((s) => h('div', {}, h('a', { href: '#/terminal/' + s.name, style: 'color:var(--acc)' }, s.name), ' ', h('span', { class: 'muted' }, s.agent || 'shell')))) : null),
+        p.sessions.length ? h('div', { style: 'margin-top:10px' }, h('div', { class: 'muted' }, 'Running here'), p.sessions.map((s) => h('div', {}, h('a', { href: '#/terminal/' + s.name, style: 'color:var(--acc)' }, s.name), ' ', h('span', { class: 'muted' }, s.agent || 'shell')))) : null),
       h('div', { class: 'card' }, h('h3', {}, 'Notes'), p.notes_path ? h('div', {}, h('a', { href: '#/notes/' + encodeURIComponent(p.notes_path), style: 'color:var(--acc)' }, 'Open the project notes file →'), h('div', { class: 'muted', style: 'font-size:calc(12px*var(--ts,1));margin-top:6px' }, 'Plain text in your vault. The assistant can read and add to it.')) : h('div', { class: 'empty' }, 'No notes file yet.'),
         h('div', { style: 'margin-top:14px' }, btn('Delete project', 'sm bad', async () => { if (!await confirm2('Delete "' + p.name + '"? Its tasks stay in your task list; the notes file and folder are not touched.')) return; await del('/api/projects/' + pid); go('#/projects'); })))));
 }
@@ -820,7 +874,7 @@ async function openTerminal(name, pane) {
 VIEWS.terminal = async (arg) => {
   closeTerm();
   setHeader('Terminal', []);
-  show(h('div', { class: 'muted' }, 'Loading…'));
+  show(loading());
   const d = await J('/api/terminals');
   if (!d.available) { show(h('div', { class: 'card' }, h('h3', {}, 'Terminal needs tmux'), h('div', {}, 'tmux keeps sessions alive after you close the page. Install it once with ', h('code', {}, 'sudo apt install tmux'), ' in a normal terminal, then reload.'))); return; }
   const again = () => keepScroll(() => VIEWS.terminal(arg));
@@ -844,7 +898,7 @@ VIEWS.terminal = async (arg) => {
 
 VIEWS.brief = async () => {
   setHeader('Morning', []);
-  show(h('div', { class: 'muted' }, 'Loading…'));
+  show(loading());
   const d = await J('/api/briefs');
   const again = () => keepScroll(() => VIEWS.brief());
   const todays = d.briefs.find((b) => b.day === d.today);
@@ -855,7 +909,7 @@ VIEWS.brief = async () => {
 
 VIEWS.tasks = async () => {
   setHeader('Tasks', []);
-  show(h('div', { class: 'muted' }, 'Loading…'));
+  show(loading());
   const d = await J('/api/tasks');
   const again = async () => { await keepScroll(() => VIEWS.tasks()); refreshSide(); };
   const sec = (title, list, cls) => list.length ? h('div', { style: 'margin-top:16px' }, h('div', { class: 'dayhead ' + (cls || '') }, `${title} · ${list.length}`), h('div', { class: 'list' }, list.map((x) => taskRow(x, again)))) : null;
@@ -872,7 +926,7 @@ const LQ_COLORS = ['var(--acc)', 'var(--pur)', 'var(--ok)', '#FFD23F', 'var(--pi
 let lqEdit = false, lqReview = false;
 VIEWS.lifequest = async () => {
   setHeader('Life Quest', []);
-  show(h('div', { class: 'muted' }, 'Loading…'));
+  show(loading());
   let d = await J('/api/lifequest');
   const color = (id) => LQ_COLORS[Math.max(0, d.stats.findIndex((s) => s.id === id)) % LQ_COLORS.length];
   const sname = (id) => (d.stats.find((s) => s.id === id) || { name: id }).name;
@@ -976,15 +1030,24 @@ VIEWS.lifequest = async () => {
 
 VIEWS.calendar = async () => {
   setHeader('Calendar', []);
-  show(h('div', { class: 'muted' }, 'Loading…'));
+  show(loading());
   const d = await J('/api/calendar?days=7');
   const title = h('input', { placeholder: 'New event title', 'aria-label': 'Event title' }), date = h('input', { type: 'date', value: todayISO(), 'aria-label': 'Date' });
   const st = h('input', { type: 'time', value: '09:00', 'aria-label': 'Start' }), en = h('input', { type: 'time', value: '10:00', 'aria-label': 'End' });
   const where = d.write_target === 'primary' ? 'your REAL calendar' : 'the TEST calendar (change in Settings)';
+  const addEvent = async (again) => {
+    try {
+      const r = await post('/api/calendar/event', { title: title.value, date: date.value, start: st.value, end: en.value, double_book: !!again });
+      toast(r.note || 'Added to the ' + r.calendar.toUpperCase() + ' calendar'); VIEWS.calendar();
+    } catch (er) {
+      if (again || !(er.data && er.data.conflicts)) return toast(er.message, 1);
+      if (await modal('Time clash', er.message, { ok: 'Add anyway', cancel: 'Cancel' })) await addEvent(true);
+    }
+  };
   show(h('div', { class: 'pagehead' }, h('h2', {}, 'Calendar'), h('div', { class: 'sp' }), btn('Ask assistant to change something', 'sm pur', () => { newChat(); t.value = 'On my calendar: '; t.focus(); })),
-    d.error ? h('div', { class: 'err' }, d.error + ' (' + loginHint + ')') : null,
+    d.error ? errorState(d.error + ' (' + loginHint + ')', route) : null,
     h('div', { class: 'card' }, h('h3', {}, 'Add event'), h('div', { class: 'muted', style: 'margin-bottom:8px' }, 'Saves to ' + where + '. To move or delete events, ask the assistant (it asks you to confirm).'),
-      h('form', { class: 'form', onsubmit: async (e) => { e.preventDefault(); try { const r = await post('/api/calendar/event', { title: title.value, date: date.value, start: st.value, end: en.value }); toast('Added to the ' + r.calendar.toUpperCase() + ' calendar'); VIEWS.calendar(); } catch (er) { toast(er.message, 1); } } },
+      h('form', { class: 'form', onsubmit: (e) => { e.preventDefault(); addEvent(false); } },
         title, date, st, en, btn('Add', 'pur', null, 'submit'))),
     d.days.map((day) => h('div', {}, h('div', { class: 'dayhead' + (day.date === todayISO() ? ' today' : '') }, day.pretty + (day.date === todayISO() ? '  · today' : '')),
       day.events.length ? h('div', { class: 'list' }, day.events.map((e) => h('div', { class: 'item' }, h('span', { class: 'time' }, e.all_day ? 'all day' : e.start), h('span', { class: 'tx' }, e.title, e.location ? h('span', { class: 'muted' }, '  @ ' + e.location) : null), e.end ? h('span', { class: 'muted' }, '→ ' + e.end) : null))) : h('div', { class: 'empty' }, 'Nothing.'))));
@@ -993,15 +1056,15 @@ VIEWS.calendar = async () => {
 let noteCur = null;
 VIEWS.notes = async (arg) => {
   setHeader('Notes', []);
-  show(h('div', { class: 'muted' }, 'Loading…'));
+  show(loading());
   const tree = await J('/api/vault');
   const wrap = h('div', { class: 'notes' + (arg ? ' edit' : '') });
   const files = h('div', { class: 'files' });
   const found = h('div', { class: 'list' }), q = h('input', { placeholder: 'Search all notes…', 'aria-label': 'Search notes' });
   files.append(h('form', { class: 'form', style: 'margin-bottom:8px', onsubmit: async (e) => { e.preventDefault(); found.replaceChildren(); if (!q.value.trim()) return; try { const r = await J('/api/search?q=' + encodeURIComponent(q.value));
-    found.replaceChildren(...(r.results.length ? r.results.map((x) => h('button', { class: 'item', style: 'text-align:left;cursor:pointer;background:var(--bg);flex-direction:column;align-items:flex-start', onclick: () => go('#/notes/' + encodeURIComponent(x.path)) }, h('b', {}, x.title), h('span', { class: 'muted md', style: 'font-size:calc(12px*var(--ts,1))', html: fmt(x.snippet).replace(/\[/g, '<b style="color:var(--acc)">').replace(/\]/g, '</b>') }))) : [h('div', { class: 'empty' }, 'Nothing found.')])); } catch (er) { toast(er.message, 1); } } }, q, btn('Find', 'sm', null, 'submit')), found);
+    found.replaceChildren(...(r.results.length ? r.results.map((x) => h('button', { class: 'item', style: 'text-align:left;cursor:pointer;flex-direction:column;align-items:flex-start', onclick: () => go('#/notes/' + encodeURIComponent(x.path)) }, h('b', {}, x.title), h('span', { class: 'muted md', style: 'font-size:calc(12px*var(--ts,1))', html: fmt(x.snippet).replace(/\[/g, '<b style="color:var(--acc)">').replace(/\]/g, '</b>') }))) : [h('div', { class: 'empty' }, 'Nothing found.')])); } catch (er) { toast(er.message, 1); } } }, q, btn('Find', 'sm', null, 'submit')), found);
   tree.groups.forEach((g) => {
-    files.append(h('div', { class: 'fgrp' }, g.name, g.can_create ? btn('＋', 'sm', async () => { const n = prompt('Name for the new ' + (g.name === 'Skills' ? 'skill' : 'note') + ':'); if (!n) return; try { const r = await post('/api/vault/new', { group: g.name, name: n }); go('#/notes/' + encodeURIComponent(r.path)); } catch (e) { toast(e.message, 1); } }) : null));
+    files.append(h('div', { class: 'fgrp' }, g.name, g.can_create ? btn('＋', 'sm', async () => { const n = await ask('New ' + (g.name === 'Skills' ? 'skill' : 'note'), '', { label: 'Name', ok: 'Create' }); if (!n) return; try { const r = await post('/api/vault/new', { group: g.name, name: n }); go('#/notes/' + encodeURIComponent(r.path)); } catch (e) { toast(e.message, 1); } }) : null));
     if (!g.files.length) files.append(h('div', { class: 'empty', style: 'padding:4px 10px' }, 'empty'));
     g.files.forEach((f) => files.append(h('button', { class: 'file' + (f.path === arg ? ' on' : ''), title: f.path, onclick: () => go('#/notes/' + encodeURIComponent(f.path)) }, (f.readonly ? '🔒 ' : '') + f.name)));
   });
@@ -1023,7 +1086,7 @@ VIEWS.notes = async (arg) => {
 
 VIEWS.memory = async () => {
   setHeader('Memory', []);
-  show(h('div', { class: 'muted' }, 'Loading…'));
+  show(loading());
   const d = await J('/api/memory');
   const again = () => keepScroll(() => VIEWS.memory());
   const kind = h('select', { 'aria-label': 'Kind' }, d.kinds.map((k) => h('option', { value: k }, k))), txt = h('input', { placeholder: 'Something I should remember…', 'aria-label': 'Memory text' });
@@ -1041,10 +1104,10 @@ VIEWS.memory = async () => {
 
 VIEWS.skills = async () => {
   setHeader('Skills', []);
-  show(h('div', { class: 'muted' }, 'Loading…'));
+  show(loading());
   const d = await J('/api/skills');
   show(h('div', { class: 'pagehead' }, h('h2', {}, 'Skills'), h('span', { class: 'muted' }, 'Playbooks the assistant follows. Plain text you can edit.'), h('div', { class: 'sp' }),
-    btn('＋ New skill', 'pur', async () => { const n = prompt('Name for the new skill (e.g. weekly review):'); if (!n) return; try { const r = await post('/api/vault/new', { group: 'Skills', name: n }); go('#/notes/' + encodeURIComponent(r.path)); } catch (e) { toast(e.message, 1); } })),
+    btn('＋ New skill', 'pur', async () => { const n = await ask('New skill', '', { label: 'Skill name (for example, weekly review)', ok: 'Create' }); if (!n) return; try { const r = await post('/api/vault/new', { group: 'Skills', name: n }); go('#/notes/' + encodeURIComponent(r.path)); } catch (e) { toast(e.message, 1); } })),
     h('div', { class: 'grid' }, d.skills.map((s) => h('div', { class: 'card' }, h('h3', {}, s.name), h('div', { class: 'muted', style: 'margin-bottom:10px' }, s.description),
       h('div', { class: 'form' }, btn('Edit', 'sm', () => go('#/notes/' + encodeURIComponent(s.path))))))));
 };
@@ -1158,7 +1221,7 @@ function settingsTabs(cur) {
 }
 async function settingsPaper() {
   setHeader('Settings', []);
-  show(h('div', { class: 'muted' }, 'Loading…'));
+  show(loading());
   const d = await J('/api/paper');
   const again = () => keepScroll(() => VIEWS.settings('paper'));
   show(h('div', { class: 'pagehead' }, h('h2', {}, 'Settings')), settingsTabs('paper'),
@@ -1171,7 +1234,7 @@ function canvasCard() {
   const box = h('div', { class: 'card' }, h('h3', {}, 'Canvas'), h('div', { class: 'muted' }, 'Loading…'));
   const draw = async () => {
     let c;
-    try { c = await J('/api/canvas'); } catch (e) { box.replaceChildren(h('h3', {}, 'Canvas'), h('div', { class: 'err' }, e.message)); return; }
+    try { c = await J('/api/canvas'); } catch (e) { box.replaceChildren(h('h3', {}, 'Canvas'), errorState(e, route)); return; }
     const url = h('input', { type: 'password', placeholder: 'Paste the link from Canvas: Calendar > Calendar Feed', 'aria-label': 'Canvas calendar feed link', autocomplete: 'off' });
     const save = btn('Save', 'pur', async () => { try { await post('/api/canvas/url', { url: url.value }); toast('Saved. Syncing now…'); await post('/api/canvas/sync'); toast('Canvas due dates are in your calendar'); } catch (e) { toast(e.message, 1); } draw(); });
     box.replaceChildren(h('h3', {}, 'Canvas'),
@@ -1189,9 +1252,9 @@ function canvasCard() {
 VIEWS.settings = async (arg) => {
   if (arg === 'paper' && typeof ppSettings === 'function') return settingsPaper();
   setHeader('Settings', []);
-  show(h('div', { class: 'muted' }, 'Loading…'));
+  show(loading());
   const KEYS_AI = [['Alt_R', 'Right Alt'], ['Control_R', 'Right Ctrl'], ['Super_R', 'Super_R'], ['Pause', 'Pause'], ['Scroll_Lock', 'Scroll Lock'], ['Menu', 'Menu key'], ['F8', 'F8'], ['F9', 'F9'], ['F10', 'F10'], ['Shift_L+Super_L+keycode:201', 'Copilot / Cortana key']];
-  const [s, au, dc, mc, hl, md, cx, sw] = await Promise.all([J('/api/status'), J('/api/automations'), J('/api/dictation'), J('/api/mcp'), J('/api/health'), J('/api/models').catch((e) => ({ error: e.message })), J('/api/ctx').catch((e) => ({ error: e.message })), J('/api/security').catch((e) => ({ error: e.message }))]);
+  const [s, au, dc, mc, hl, md, cx, sw] = await Promise.all([J('/api/status'), J('/api/automations'), J('/api/dictation').catch((e) => ({ error: e.message, tools: { xdotool: true, xclip: true } })), J('/api/mcp').catch((e) => ({ error: e.message })), J('/api/health').catch((e) => ({ error: e.message, rows: [] })), J('/api/models').catch((e) => ({ error: e.message })), J('/api/ctx').catch((e) => ({ error: e.message })), J('/api/security').catch((e) => ({ error: e.message }))]);
   const A = au.settings;
   const again = () => keepScroll(() => VIEWS.settings());
   const gpuPct = s.gpu && s.gpu.total_mb ? Math.round(100 * s.gpu.used_mb / s.gpu.total_mb) : 0;
@@ -1235,7 +1298,7 @@ VIEWS.settings = async (arg) => {
         row('Disk free', s.disk_free_gb + ' GB'))),
       h('div', { class: 'card', style: 'grid-column:1/-1' }, h('h3', {}, 'Menu'), menuBox(again)),
       h('div', { class: 'card' }, h('h3', {}, 'Health'),
-        hl.rows.length ? h('div', { class: 'list' }, hl.rows.map(healthRow)) : h('div', { class: 'muted' }, 'Checking everything… open this page again in a few seconds.'),
+        hl.error ? h('div', { class: 'err' }, 'Could not check right now: ' + hl.error) : hl.rows.length ? h('div', { class: 'list' }, hl.rows.map(healthRow)) : h('div', { class: 'muted' }, 'Checking everything… open this page again in a few seconds.'),
         h('div', { class: 'form', style: 'margin-top:10px' }, btn('Check again', 'sm', async () => { toast('Checking…'); await J('/api/health?fresh=true'); again(); }))),
       h('div', { class: 'card' }, h('h3', {}, 'Calendar writes'), h('div', { class: 'muted', style: 'margin-bottom:10px' }, 'Where the assistant adds and changes events. Reading always uses your real calendar.'),
         h('div', { class: 'seg' + (s.write_target === 'primary' ? ' warn' : '') }, h('button', { class: s.write_target === 'test' ? 'on' : '', onclick: () => setTarget('test') }, 'Test calendar'), h('button', { class: s.write_target === 'primary' ? 'on' : '', onclick: () => setTarget('primary') }, 'Real calendar'))),
@@ -1263,16 +1326,16 @@ VIEWS.settings = async (arg) => {
         h('div', { class: 'form', style: 'margin-top:12px' }, btn('Send a test notification', 'sm', async () => { try { const r = await post('/api/automations/test'); toast(r.desktop_shown ? 'Sent. Look for the pop-up.' : 'Could not show a desktop pop-up.', !r.desktop_shown); } catch (e) { toast(e.message, 1); } }),
           h('span', { class: 'muted' }, au.last_tick ? 'engine last ran ' + ago(au.last_tick) : 'engine has not run yet' + (au.last_error ? ' · last problem: ' + au.last_error : '')))),
       h('div', { class: 'card' }, h('h3', {}, 'Dictation (hold to talk)'),
-        h('div', { class: 'form', style: 'margin-bottom:8px' }, h('span', { class: 'chip ' + (dc.service === 'active' ? 'ok' : 'bad') }, dc.service === 'active' ? 'running' : dc.installed ? 'stopped' : 'not installed'),
+        h('div', { class: 'form', style: 'margin-bottom:8px' }, h('span', { class: 'chip ' + (dc.service === 'active' ? 'ok' : 'bad') }, dc.service === 'active' ? 'running' : dc.error ? 'status unavailable' : dc.installed ? 'stopped' : 'not installed'),
           !dc.tools.xdotool || !dc.tools.xclip ? h('span', { class: 'chip bad' }, 'missing: ' + ['xdotool', 'xclip'].filter((t) => !dc.tools[t]).join(', ')) : null, dc.status && dc.status.latency ? h('span', { class: 'chip' }, 'last: ' + dc.status.latency + 's') : null),
         h('div', { class: 'muted', style: 'margin-bottom:10px' }, 'Hold the key anywhere you can type, speak, release: the text appears. Press any other key while holding to cancel (so Ctrl+C still works). Runs fully on this PC. X11 only.'),
         h('dl', { class: 'kv' }, ...autoRow('Enabled', onOff(A.dictation_on, (v) => autoSet({ dictation_on: v })), null, ''),
           ...autoRow('Hotkey', h('select', { 'aria-label': 'Hotkey', onchange: (e) => autoSet({ dictation_hotkey: e.target.value }) }, [['Control_R', 'Control_R (right Ctrl)'], ['Alt_R', 'Alt_R (right Alt)'], ['Super_R', 'Super_R'], ['Pause', 'Pause'], ['Scroll_Lock', 'Scroll_Lock'], ['Menu', 'Menu'], ['F8', 'F8'], ['F9', 'F9'], ['F10', 'F10'], ['Shift_L+Super_L+keycode:201', 'Copilot / Cortana key (Shift+Win+F23)'], ['Shift_L+Super_L+F23', 'Shift+Win+F23 (named key)']].map(([k, label]) => h('option', { value: k, selected: k === A.dictation_hotkey }, label))), null, 'Hold it to talk. Pick the Copilot/Cortana key if your keyboard has one.'),
           ...autoRow('Clean-up', onOff(A.dictation_cleanup, (v) => autoSet({ dictation_cleanup: v })), null, 'Removes um/uh and repeated words. Never rewrites what you said.')),
-        h('div', { class: 'form', style: 'margin-top:10px' }, dc.installed ? btn('Restart (apply changes)', 'sm', async () => { const r = await post('/api/dictation/service', { action: 'restart' }); toast(r.ok ? 'Restarted' : r.output, !r.ok); again(); }) : btn('Install and start', 'ok', async () => { const r = await post('/api/dictation/service', { action: 'install' }); toast(r.ok ? 'Installed. Hold the hotkey in any text box.' : r.output, !r.ok); again(); }),
+        h('div', { class: 'form', style: 'margin-top:10px' }, dc.installed ? btn('Restart (apply changes)', 'sm', async () => { const r = await post('/api/dictation/service', { action: 'restart' }); toast(r.ok ? 'Restarted' : r.output, !r.ok); again(); }) : dc.error ? null : btn('Install and start', 'ok', async () => { const r = await post('/api/dictation/service', { action: 'install' }); toast(r.ok ? 'Installed. Hold the hotkey in any text box.' : r.output, !r.ok); again(); }),
           dc.installed ? btn('Remove', 'sm bad', async () => { if (!await confirm2('Stop and remove dictation?')) return; await post('/api/dictation/service', { action: 'remove' }); again(); }) : null)),
       h('div', { class: 'card' }, h('h3', {}, 'Talk to the AI anywhere'),
-        h('div', { class: 'form', style: 'margin-bottom:8px' }, h('span', { class: 'chip ' + (dc.overlay === 'active' ? 'ok' : 'bad') }, dc.overlay === 'active' ? 'octopus running' : dc.installed ? 'octopus stopped' : 'not installed'),
+        h('div', { class: 'form', style: 'margin-bottom:8px' }, h('span', { class: 'chip ' + (dc.overlay === 'active' ? 'ok' : 'bad') }, dc.overlay === 'active' ? 'octopus running' : dc.error ? 'status unavailable' : dc.installed ? 'octopus stopped' : 'not installed'),
           dc.ai_status && dc.ai_status.latency ? h('span', { class: 'chip' }, 'last answer: ' + dc.ai_status.latency + 's') : null),
         h('div', { class: 'muted', style: 'margin-bottom:10px' }, 'Press and hold the key (or the round octopus button on your screen), ask out loud, let go: I answer out loud while a glitchy octopus shows over your screen. Press again while I talk to interrupt. Say "yes" or "no" to confirm things, "new chat" to start over. Everything stays in the "Voice (desktop)" chat.'),
         h('dl', { class: 'kv' }, ...autoRow('Enabled', onOff(A.ai_on, (v) => autoSet({ ai_on: v })), null, ''),
@@ -1305,7 +1368,7 @@ VIEWS.settings = async (arg) => {
           h('div', { class: 'muted', style: 'margin:14px 0 4px;font-weight:700' }, 'How she confirms (like Siri and Gemini)'),
           h('dl', { class: 'kv' },
             ...autoRow('Texts', h('select', { 'aria-label': 'Texts', onchange: (e) => autoSet({ sms_confirm: e.target.value }) }, [['ask', 'Read it back, wait for send / change / cancel'], ['headphones', 'Auto-send when headphones are on'], ['always', 'Always auto-send']].map(([k, t]) => h('option', { value: k, selected: k === A.sms_confirm }, t))), null, 'Auto-send says what it is sending, then waits 3 seconds for you to say "cancel" before sending.'),
-            ...autoRow('Calls', h('select', { 'aria-label': 'Calls', onchange: (e) => autoSet({ call_confirm: e.target.value }) }, [['announce', 'Say who, call after 3 seconds (cancel any time)'], ['ask', 'Ask first'], ['now', 'Call right away']].map(([k, t]) => h('option', { value: k, selected: k === A.call_confirm }, t))), null, 'If a name matches more than one person she asks which one.'),
+            ...autoRow('Calls', h('select', { 'aria-label': 'Calls', onchange: (e) => autoSet({ call_confirm: e.target.value }) }, [['ask', 'Ask before each call'], ['announce', 'Say who, call after 3 seconds (cancel any time)'], ['now', 'Call right away']].map(([k, t]) => h('option', { value: k, selected: k === A.call_confirm }, t))), null, 'If a name matches more than one person she asks which one.'),
             ...autoRow('When I pause', h('select', { 'aria-label': 'Pause length', onchange: (e) => { AndroidBridge.setIntPref('endpoint_ms', parseInt(e.target.value, 10)); } }, [[800, 'Quick: answer after a short pause'], [1200, 'Normal'], [2000, 'Patient: wait while I think']].map(([k, t]) => h('option', { value: k, selected: k === AndroidBridge.getIntPref('endpoint_ms', 1200) }, t))), null, 'How long she waits after you stop talking before she starts answering.')),
           h('div', { class: 'muted', style: 'font-size:calc(12px*var(--ts,1));margin-top:6px' }, 'Notes, alarms, timers, music, navigation and searches are just done and she tells you what she did. Deleting things, mail cleanup and anything that spends money always asks first.'));
       })() : null,
@@ -1348,12 +1411,13 @@ VIEWS.settings = async (arg) => {
         h('div', { class: 'muted', style: 'margin:10px 0 4px' }, 'Names and terms to spell right (comma separated) in dictation and transcripts:'),
         h('textarea', { value: A.glossary, placeholder: 'Siobhan, Kokoro, Ollama, Meshtastic…', style: 'width:100%;min-height:60px', 'aria-label': 'Glossary', onchange: (e) => autoSet({ glossary: e.target.value }) })),
       h('div', { class: 'card wide' }, h('h3', {}, 'Connect AI agents to your notes (MCP)'),
+        ...(mc.error ? [h('div', { class: 'err' }, 'Could not check right now: ' + mc.error)] : [
         h('div', { class: 'form', style: 'margin-bottom:8px' }, h('span', { class: 'chip ' + (mc.registered ? 'bad' : 'ok') }, mc.registered ? 'Claude Code can read your notes' : 'no cloud agent connected'), h('span', { class: 'chip' }, 'read-only'), h('span', { class: 'chip' }, 'shares: ' + mc.root.replace(/^\/home\/[^/]+/, '~') + ' (all folders)')),
         h('div', { style: 'margin-bottom:8px', class: 'err' }, 'Heads-up: when a cloud AI agent reads a note or file through this, that text is sent to the cloud AI. It is NOT private any more. Keys, passwords, logins and app data are blocked and token-like text is hidden, but personal documents and meeting transcripts are readable.'),
         h('div', { class: 'muted' }, 'Tools: ' + mc.tools.join(', ')),
         h('details', { style: 'margin-top:8px' }, h('summary', { class: 'muted' }, 'Always blocked (' + mc.blocked.length + ')'), h('div', { class: 'muted', style: 'font-size:calc(12px*var(--ts,1));margin-top:6px' }, mc.blocked.join('  ·  ') + '  ·  your .ssh keys, .env files, password/token/credential files, the assistant\'s secrets and databases')),
         h('details', { style: 'margin-top:8px' }, h('summary', { class: 'muted' }, 'Recent requests from agents (' + mc.audit.length + ')'), h('pre', { style: 'font-size:calc(12px*var(--ts,1));white-space:pre-wrap;color:var(--mute)' }, mc.audit.join('\n') || 'none yet')),
-        h('details', { style: 'margin-top:8px' }, h('summary', { class: 'muted' }, 'Add to another agent (Cursor, VS Code…)'), h('pre', { style: 'font-size:calc(12px*var(--ts,1));white-space:pre-wrap' }, JSON.stringify({ mcpServers: { 'assistant-notes': { command: mc.command.split(' ')[0], args: [mc.command.split(' ')[1]] } } }, null, 2)))),
+        h('details', { style: 'margin-top:8px' }, h('summary', { class: 'muted' }, 'Add to another agent (Cursor, VS Code…)'), h('pre', { style: 'font-size:calc(12px*var(--ts,1));white-space:pre-wrap' }, JSON.stringify({ mcpServers: { 'assistant-notes': { command: mc.command.split(' ')[0], args: [mc.command.split(' ')[1]] } } }, null, 2)))])),
       h('div', { class: 'card' }, h('h3', {}, 'About you'), h('div', { class: 'muted', style: 'margin-bottom:10px' }, 'What Rosie calls you, and how you like help. Both go into her prompts and Agent Zero\'s. They stay on this PC.'),
         h('form', { class: 'form col', onsubmit: async (e) => { e.preventDefault(); try { await post('/api/settings', { owner_name: on.value, owner_notes: nn.value }); toast('Saved'); } catch (er) { toast(er.message, 1); } } }, on, nn, btn('Save', 'pur', null, 'submit'))),
       h('div', { class: 'card' }, h('h3', {}, 'Memory'), h('div', { class: 'muted', style: 'margin-bottom:10px' }, 'What Rosie learns from your chats: facts, and beliefs that grow as she hears more. She reads chats while you aren\'t using her, and it all stays on this PC. Ask her "what do you remember about…", or tell her to forget something.'),
@@ -1388,7 +1452,7 @@ const talkChip = h('button', { type: 'button', id: 'talk', onclick: () => toggle
 $('#btns').replaceChildren(...BIG.map(([l, f]) => h('button', { type: 'button', onclick: f }, l)), talkChip);
 const GREETING = "What can I help with?";
 function add(txt, cls) { const d = document.createElement('div'); d.className = 'm ' + cls; if (cls.includes('bot')) d.innerHTML = fmt(String(txt)); else d.textContent = txt; log.appendChild(d); requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; }); return d; }
-function setChatHeader() { setHeader(chatTitle + (chatSpace ? '  [' + chatSpace + ']' : ''), [...(a0Usable(a0Chat) ? [btn('Agent Zero', 'sm pur', () => { store.set('a0_classic', false); go('#/chat'); })] : []), ...chatId ? [btn('✎', 'sm dim', async () => { const v = prompt('Rename chat:', chatTitle); if (!v) return; await patch('/api/chats/' + chatId, { title: v }); chatTitle = v; setChatHeader(); refreshSide(); }),
+function setChatHeader() { setHeader(chatTitle + (chatSpace ? '  [' + chatSpace + ']' : ''), [...(a0Usable(a0Chat) ? [btn('Agent Zero', 'sm pur', () => { store.set('a0_classic', false); go('#/chat'); })] : []), ...chatId ? [btn('✎', 'sm dim', async () => { const v = await ask('Rename chat', chatTitle); if (!v) return; await patch('/api/chats/' + chatId, { title: v }); chatTitle = v; setChatHeader(); refreshSide(); }),
   btn('🗑', 'sm bad', async () => { if (!await confirm2('Delete this chat for good?')) return; await del('/api/chats/' + chatId); newChat(); refreshSide(); })] : []]); }
 function resetLog() { log.innerHTML = ''; add(GREETING, 'bot'); }
 async function api(p, b) {
@@ -1483,7 +1547,7 @@ function reactBar() {
   log.appendChild(d); requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; });
 }
 function confirmBox(p) {
-  const d = h('div', { class: 'conf' }, h('b', {}, 'Please confirm'), h('div', {}, p.summary), p.risk_text ? h('div', { class: 'muted' }, p.risk_text) : null, h('div', { class: 'b' },
+  const d = h('div', { class: 'conf' }, h('b', {}, 'Please confirm'), h('div', { class: 'md' }, p.summary), p.detail ? h('div', { class: 'md muted conf-all' }, 'What will run:\n' + p.detail) : null, p.risk_text ? h('div', { class: 'muted' }, p.risk_text) : null, h('div', { class: 'b' },
     h('button', { class: 'yes', type: 'button', onclick: async () => { try { const r = await api('/api/confirm', { token: p.token }); d.remove(); add(r.status === 'done' ? '✅ Done.' : '⚠️ ' + (r.message || 'Failed'), 'bot'); } catch (e) { add('⚠️ Could not reach the server. The card is still here: try again.', 'bot'); } } }, 'Yes, do it'),
     h('button', { class: 'no', type: 'button', onclick: async () => { try { await api('/api/cancel', { token: p.token }); d.remove(); add('Cancelled. Nothing changed.', 'bot'); } catch (e) { add('⚠️ Could not reach the server. The card is still here: try again.', 'bot'); } } }, 'No')));
   log.appendChild(d); requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; });
@@ -1500,7 +1564,7 @@ async function runCmd(name) {
   try { const r = await api('/api/command', { name }); w.remove(); add(r.reply || '(no answer)', 'bot'); (r.pending || []).forEach(confirmBox); return r.reply; }
   catch (e) { w.remove(); add(DOWN, 'bot'); }
 }
-function addTask() { const x = prompt('New task?'); if (x) send('Add a task: ' + x); }
+async function addTask() { const x = await ask('New task', '', { ok: 'Add' }); if (x) send('Add a task: ' + x); }
 $('#bar').addEventListener('submit', (e) => { e.preventDefault(); const v = t.value.trim(); $('#slash').style.display = 'none'; if (v) { t.value = ''; send(v); } });
 
 const CMDS = [['/new', 'Start a fresh chat', 0], ['/home', 'Open the home dashboard', 0], ['/brief', "Open today's daily brief", 0], ['/search', 'Search past chats: /search words', 1], ['/start', 'Morning standup', 0],
@@ -1712,7 +1776,7 @@ VIEWS.servers = async () => {
         h('a', { href: '#', class: 'muted', style: 'font-size:calc(12px*var(--ts,1));font-family:var(--mono,monospace)', title: 'Copy', onclick: (e) => { e.preventDefault(); copy(`${m.ip}:${s.port}`); } }, `${m.ip}:${s.port}`),
         s.url ? h('a', { class: 'btn sm pur', href: s.url, target: '_blank', rel: 'noopener' }, 'Open') : s.hint ? btn('Copy', 'sm', () => copy(s.hint)) : null,
         m.manual ? null : h('button', { class: 'btn sm dim', type: 'button', title: 'Rename', onclick: async () => {
-          const v = prompt('Name for ' + m.ip + ':' + s.port + ' (empty = the found name)', s.label);
+          const v = await ask('Name this service', s.label, { label: 'Name for ' + m.ip + ':' + s.port + ' (empty keeps the found name)' });
           if (v === null) return;
           try { await post('/api/servers/label', { ip: m.ip, port: s.port, label: v }); draw(); } catch (e) { toast(e.message, 1); } } }, '✎'))) : h('div', { class: 'muted' }, 'Nothing to open here.'),
       m.manual ? h('div', { style: 'margin-top:6px' }, btn('Remove', 'sm dim', async () => { if (!await confirm2('Remove ' + m.name + '?')) return; try { await del('/api/servers/' + m.id); draw(); } catch (e) { toast(e.message, 1); } })) : null);
@@ -1977,7 +2041,7 @@ VIEWS.agentzero = async () => {
     if (busy || document.hidden) return;
     busy = true;
     let d;
-    try { d = await J('/api/a0/status'); } catch (e) { busy = false; if (a0Here() && !typingNote()) show(h('div', { class: 'err' }, 'Could not read Agent Zero\'s status: ' + e.message)); return; }
+    try { d = await J('/api/a0/status'); } catch (e) { busy = false; if (a0Here() && !typingNote()) show(errorState('Could not read Agent Zero\'s status. ' + plain(e), route)); return; }
     busy = false;
     if (!a0Here()) return;
     const c = d.container || {}, up = c.state === 'running';
@@ -2059,4 +2123,3 @@ VIEWS.agentzero = async () => {
   a0Timer = setInterval(draw, 4000);
   await draw();
 };
-

@@ -6,9 +6,8 @@ import threading
 from pathlib import Path
 from urllib.parse import urlsplit
 
-import httpx
-
 import atomic
+import web
 
 ROOT = Path(__file__).resolve().parent.parent
 SECRET = ROOT / "secrets" / "canvas.json"
@@ -83,12 +82,12 @@ def parse(ics: str, tz=None) -> list[dict]:
 
 
 def fetch(url: str) -> str:
-    with httpx.Client(timeout=60, follow_redirects=True) as c:
-        r = c.get(url)
-        r.raise_for_status()
-        if len(r.content) > MAX_FEED:
-            raise ValueError("The Canvas feed is unexpectedly large.")
-        return r.text
+    r = web.get_public(url, max_bytes=MAX_FEED, accept=(), timeout=60)
+    if "body" not in r:
+        raise ValueError("The Canvas feed is unexpectedly large." if r.get("error") == "Too big." else f"Could not read the Canvas feed: {r.get('error', 'no answer')}")
+    if not 200 <= r["status"] < 300:
+        raise ValueError(f"The Canvas feed answered {r['status']}.")
+    return r["body"].decode(r["encoding"], "replace")
 
 
 def event_body(e: dict) -> dict:

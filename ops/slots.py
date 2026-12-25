@@ -253,6 +253,7 @@ def _base_commands(slot: str) -> list:
 
 
 BUILD_BUDGET = 1200
+GATEWAY_BUDGET = 1200
 
 
 def _build_venv(slot: str):
@@ -318,6 +319,40 @@ def ensure_venv(slot: str) -> dict:
         release()
         return {"error": f"Building slot {slot}'s Python environment failed: {str(e)[-300:]}"}
     return {"venv": "built"}
+
+
+def gateway_binary(slot: str) -> Path:
+    return SLOT[slot] / "gateway" / "target" / "release" / "rosie-gateway"
+
+
+def uses_gateway(slot: str) -> bool:
+    return os.environ.get("ROSIE_GATEWAY", "1") != "0" and (SLOT[slot] / "gateway" / "Cargo.toml").is_file() and os.access(gateway_binary(slot), os.X_OK)
+
+
+def find_cargo() -> str:
+    own = HOME / ".cargo" / "bin" / "cargo"
+    return shutil.which("cargo") or (str(own) if os.access(own, os.X_OK) else "")
+
+
+def ensure_gateway(slot: str) -> dict:
+    if slot == active():
+        return {"error": f"Slot {slot} is the live slot; its gateway is not rebuilt while it runs."}
+    crate = SLOT[slot] / "gateway"
+    if not (crate / "Cargo.toml").is_file():
+        return {}
+    binary = gateway_binary(slot)
+    binary.unlink(missing_ok=True)
+    cargo = find_cargo()
+    if not cargo:
+        return {"gateway": "skipped", "note": "Rust is not installed, so this version runs without the gateway."}
+    try:
+        run(gentle([cargo, "build", "--release", "--locked", "--target-dir", str(crate / "target")]), cwd=crate, timeout=GATEWAY_BUDGET, check=True)
+        if not os.access(binary, os.X_OK):
+            raise RuntimeError("the build made no binary")
+    except Exception as e:
+        binary.unlink(missing_ok=True)
+        return {"error": f"Building slot {slot}'s gateway failed: {str(e)[-300:]}"}
+    return {"gateway": "built"}
 
 
 def ensure_b():
@@ -397,6 +432,7 @@ def prepare(topic="update", force=False):
     branch = "rosie/" + "".join(c if c.isalnum() or c in "-_" else "-" for c in topic)[:40] + time.strftime("-%m%d-%H%M")
     git(idle, "checkout", "-q", "-f", "-B", branch, "FETCH_HEAD", check=True)
     git(idle, "clean", "-fdq")
+    gateway_binary(idle).unlink(missing_ok=True)
     built = ensure_venv(idle)
     if "error" in built:
         return built
@@ -481,7 +517,11 @@ def smoke(idle: str) -> dict:
     tmp = _build_stage(idle)
     me = f"{idle}-stage-{_secrets.token_hex(4)}"
     env = {**os.environ, "ROSIE_SANDBOX": "1", "ROSIE_SLOT": me}
-    proc = subprocess.Popen([str(venv_tool(idle, "uvicorn")), "server:app", "--host", "127.0.0.1", "--port", str(STAGE_PORT)], cwd=tmp / "app", env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    cmd = [str(venv_tool(idle, "uvicorn")), "server:app", "--host", "127.0.0.1", "--port", str(STAGE_PORT)]
+    if uses_gateway(idle):
+        env.update(ROSIE_UVICORN=cmd[0], ROSIE_PORT=str(STAGE_PORT), ROSIE_GATEWAY_RESTART="0", ROSIE_GATEWAY_HOLD_MS="0", ROSIE_GATEWAY_GRACE_MS="7000")
+        cmd = [str(gateway_binary(idle))]
+    proc = subprocess.Popen(cmd, cwd=tmp / "app", env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     out = {"ok": False, "checks": {}}
     try:
         up = None
@@ -525,6 +565,8 @@ def stage(with_eval=True):
         return {"ok": False, "error": claimed(idle) + " Release the claim first (the stage command runs as its own agent), then run stage again.", "claimed": True}
     commit("Self-update (staged)")
     built = ensure_venv(idle)
+    made = ensure_gateway(idle) if "error" not in built else {}
+    built = made if "error" in made else built
     if "error" in built:
         res = {"slot": idle, "head": head(idle), "ok": False, "error": built["error"]}
         save_state(last_stage=res)
@@ -533,7 +575,7 @@ def stage(with_eval=True):
     flag.parent.mkdir(parents=True, exist_ok=True)
     flag.write_text(str(time.time()))
     try:
-        return _stage(idle, with_eval)
+        return {**_stage(idle, with_eval), **made}
     finally:
         flag.unlink(missing_ok=True)
 

@@ -1,5 +1,6 @@
 # board #856 owner-corner-idle-only
 import ast
+import datetime as dt
 import hashlib
 import hmac
 import io
@@ -92,6 +93,7 @@ def fresh(monkeypatch):
     monkeypatch.setattr(corner.os, "getloadavg", lambda: (0.0, 0.0, 0.0), raising=False)
     corner_browse._robots.clear()
     corner_browse._last_hit.clear()
+    corner_browse._cooling.clear()
     corner_browse._last_any["t"] = 0.0
     waits = []
     monkeypatch.setattr(corner_browse, "_pause", lambda s: (waits.append(s), corner.stopping())[1])
@@ -163,7 +165,7 @@ def test_she_uses_rosies_chat_model_at_the_live_context_size():
     import agent
     import workflows
     assert corner_browse.MODEL == agent.MODEL == workflows.MODEL
-    assert corner_browse.KEEP_ALIVE == "10m" and corner_browse.VISION_MODEL == "gemma4:12b"
+    assert corner_browse.KEEP_ALIVE == "10m" and corner_browse.VISION_OPTIONS["num_gpu"] == 0
 
 
 @pytest.mark.parametrize("url", ["http://localhost:8765/api/chat", "http://127.0.0.1/", "http://10.0.0.5/", "http://192.168.1.1/admin",
@@ -728,7 +730,7 @@ def test_pillow_reencode_strips_metadata_and_checks_the_format(monkeypatch):
         corner_pics.reencode(io.BytesIO(png(100, 100)), "jpeg", (100, 100))
 
 
-def test_vision_is_batched_then_unloaded_and_the_chat_model_comes_back(fresh, monkeypatch):
+def test_vision_is_batched_then_unloaded_while_the_chat_model_stays(fresh, monkeypatch):
     turn_on()
     _pics_on(monkeypatch, FakeClam(), lambda s, k, wh: (b"\x89PNG" + bytes([wh[0] % 256]) * 10, "png", wh))
     for n in (1, 2):
@@ -744,14 +746,14 @@ def test_vision_is_batched_then_unloaded_and_the_chat_model_comes_back(fresh, mo
     session = {"vision": False}
     corner_browse.pictures_step([{"url": f"https://radio.example/{n}.png", "alt": "", "page_url": "https://radio.example/yagi", "page_title": "Yagi"} for n in (1, 2)], session)
     assert session["vision"] is True
-    assert ("generate", corner_browse.MODEL, 0, None, False) in calls
+    assert ("generate", corner_browse.MODEL, 0, None, False) not in calls
     looks = [c for c in calls if c[0] == "chat"]
-    assert len(looks) == 2 and all(c[1] == "gemma4:12b" and c[4] for c in looks)
+    assert len(looks) == 2 and all(c[1] == corner_browse.VISION_MODEL and c[4] for c in looks)
     assert all(p["look"] == "A yagi antenna on a wooden boom." for p in corner.pictures())
     calls.clear()
     corner_browse.unload_vision()
     corner_browse.warm_chat()
-    assert calls == [("generate", "gemma4:12b", 0, None, False), ("generate", corner_browse.MODEL, "10m", corner_browse.CTX_OPTIONS["num_ctx"], False)]
+    assert calls == [("generate", corner_browse.VISION_MODEL, 0, None, False), ("generate", corner_browse.MODEL, "10m", corner_browse.CTX_OPTIONS["num_ctx"], False)]
 
 
 def test_a_vision_model_that_never_answers_ends_the_round_at_once(fresh, monkeypatch):
@@ -2004,3 +2006,52 @@ def test_corner_db_uses_wal_and_waits_for_a_busy_writer(tmp_path, monkeypatch):
     with corner._db() as c:
         assert c.execute("SELECT COUNT(*) FROM trail").fetchone()[0] == 1
     print("PASS: corner.db reads while a writer holds it and waits its turn to write")
+
+
+def test_urls_that_differ_only_by_path_case_are_different_pages():
+    corner.log("page", "HTTPS://Old.Example.COM/Docs/ReadMe", "Old page", status="read")
+    seen = corner.seen_urls()
+    assert corner._canon("https://old.example.com/Docs/ReadMe/#top") in seen
+    assert corner._canon("https://old.example.com/docs/readme") not in seen
+    assert corner._canon("https://old.example.com/a?v=Ab") != corner._canon("https://old.example.com/a?v=aB")
+    corner.add_find("https://example.com/watch/AbC", "Gardening with copper pipes", "why", ["s"])
+    assert corner.similar_find("https://EXAMPLE.com/watch/AbC", "Entirely unrelated heading words") is not None
+    assert corner.similar_find("https://example.com/watch/abc", "Entirely unrelated heading words") is None
+
+
+def _old_rows(days, rows):
+    at = corner._iso(corner._now() - dt.timedelta(days=days))
+    with corner._db() as db:
+        db.executemany("INSERT INTO trail(at, kind, url, status) VALUES(?,?,?,?)", [(at, k, u, st) for k, u, st in rows])
+
+
+def _left():
+    return {r["url"] for r in corner.trail(100000)}
+
+
+def test_old_trail_rows_are_pruned_once_a_day_and_the_read_history_stays(monkeypatch):
+    _old_rows(181, [("page", "read", "read"), ("search", "searched", "searched"), ("page", "failed", "failed"), ("blocked", "blocked", "blocked"),
+                    ("search", "nosearch", "failed"), ("look", "look", "looked")])
+    _old_rows(179, [("blocked", "recent", "blocked")])
+    monkeypatch.setattr(corner, "PRUNE_BATCH", 3)
+    assert corner.prune_trail() == 4
+    assert _left() == {"read", "searched", "recent"}
+    assert corner.has_read("read")
+    _old_rows(200, [("blocked", "later", "blocked")])
+    assert corner.prune_trail() == 0 and "later" in _left()
+    corner.meta_set("trail_pruned", "2000-01-01")
+    assert corner.prune_trail() == 1
+
+
+def test_one_pruning_pass_is_limited(monkeypatch):
+    _old_rows(300, [("blocked", f"u{i}", "blocked") for i in range(7)])
+    monkeypatch.setattr(corner, "PRUNE_BATCH", 2)
+    monkeypatch.setattr(corner, "PRUNE_BATCHES", 2)
+    assert corner.prune_trail() == 4 and len(_left()) == 3
+
+
+def test_a_browsing_session_prunes_the_trail(monkeypatch):
+    _old_rows(200, [("blocked", "ancient", "blocked")])
+    monkeypatch.setattr(corner_browse, "_cycle", lambda session, found: None)
+    corner_browse.run_session()
+    assert "ancient" not in _left()

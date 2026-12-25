@@ -1,58 +1,67 @@
+import httpx
+
 import web
 
 
-class R:
-    def __init__(self, status=200, body=b"", headers=None):
-        self.status, self.body, self.headers, self.encoding = status, body, headers or {}, "utf-8"
+def serve(monkeypatch, pages, ips=None):
+    calls, asked = [], []
 
+    def handler(req):
+        name = req.headers["host"]
+        url = f"{req.url.scheme}://{name}{req.url.path}"
+        calls.append((url, req.url.host))
+        out = pages(url) if callable(pages) else pages[url]
+        return out
 
-def fake(pages, calls):
-    def get(u, **k):
-        calls.append((u, k))
-        return pages[u]
-    return get
+    def resolve(host):
+        asked.append(host)
+        return (ips or {}).get(host, ["93.184.216.34"])
 
-
-def test_fetch_url_reads_the_page_with_scrapling(monkeypatch):
-    calls = []
     monkeypatch.setattr(web, "_private_host", lambda u: False)
-    monkeypatch.setattr(web, "public_url_problem", lambda u: None)
-    monkeypatch.setattr(web, "_scrapling_get", fake({"https://a.test/x": R(body=b"<html><script>no</script><p>Hello there</p></html>")}, calls))
+    monkeypatch.setattr(web, "_resolve", resolve)
+    monkeypatch.setattr(web, "_public_transport", httpx.MockTransport(handler))
+    return calls, asked
+
+
+def go(status=200, body=b"", location=None):
+    return httpx.Response(status, content=body, headers={"location": location} if location else {})
+
+
+def test_fetch_url_reads_the_page_at_the_checked_address(monkeypatch):
+    calls, asked = serve(monkeypatch, {"https://a.test/x": go(body=b"<html><script>no</script><p>Hello there</p></html>")})
     out = web.fetch_url("https://a.test/x")
     assert out == {"url": "https://a.test/x", "status": 200, "text": "Hello there"}
-    assert calls[0][1]["follow_redirects"] is False  # board #888 why-redirects-one-hop
+    assert calls == [("https://a.test/x", "93.184.216.34")] and asked == ["a.test"]
 
 
 def test_redirects_are_followed_and_every_hop_is_checked(monkeypatch):
-    calls, checked = [], []
-    pages = {"https://a.test/x": R(301, headers={"Location": "/y"}), "https://a.test/y": R(302, headers={"location": "https://b.test/z"}),
-             "https://b.test/z": R(body=b"done")}
-    monkeypatch.setattr(web, "public_url_problem", lambda u: checked.append(u))
-    monkeypatch.setattr(web, "_scrapling_get", fake(pages, calls))
+    pages = {"https://a.test/x": go(301, location="/y"), "https://a.test/y": go(302, location="https://b.test/z"),
+             "https://b.test/z": go(body=b"done")}
+    calls, asked = serve(monkeypatch, pages)
     out = web.scrape("https://a.test/x")
     assert out["url"] == "https://b.test/z" and out["html"] == "done"
-    assert checked == ["https://a.test/x", "https://a.test/y", "https://b.test/z"]
+    assert asked == ["a.test", "a.test", "b.test"]
 
 
 def test_a_redirect_to_this_pc_or_the_lan_is_refused(monkeypatch):
-    calls = []
-    pages = {"https://a.test/x": R(302, headers={"Location": "http://192.0.2.8:8006/"})}
-    monkeypatch.setattr(web, "public_url_problem", lambda u: "local network" if "192.0.2" in u else None)
-    monkeypatch.setattr(web, "_scrapling_get", fake(pages, calls))
+    calls, _ = serve(monkeypatch, {"https://a.test/x": go(302, location="http://lan.test/")}, ips={"lan.test": ["10.0.0.8"]})
     out = web.scrape("https://a.test/x")
-    assert out["error"] == "local network" and [u for u, _ in calls] == ["https://a.test/x"]  # board #888 safety-lan-never-requested
+    assert "local network" in out["error"] and [u for u, _ in calls] == ["https://a.test/x"]  # board #888 safety-lan-never-requested
+
+
+def test_a_huge_page_is_cut_off(monkeypatch):
+    serve(monkeypatch, {"https://a.test/x": go(body=b"x" * (web.PAGE_MAX_BYTES + 1))})
+    assert web.scrape("https://a.test/x") == {"error": "Too big.", "url": "https://a.test/x"}
 
 
 def test_too_many_redirects_and_fetch_errors(monkeypatch):
-    monkeypatch.setattr(web, "public_url_problem", lambda u: None)
-    monkeypatch.setattr(web, "_scrapling_get", lambda u, **k: R(302, headers={"Location": u + "x"}))
+    serve(monkeypatch, lambda url: go(302, location=url + "x"))
     assert "too many redirects" in web.scrape("https://a.test/", max_hops=3)["error"]
 
-    def boom(u, **k):
-        raise TimeoutError("slow")
-    monkeypatch.setattr(web, "_scrapling_get", boom)
-    monkeypatch.setattr(web, "_private_host", lambda u: False)
-    assert web.fetch_url("https://a.test/") == {"error": "TimeoutError: slow"}
+    def boom(url):
+        raise httpx.ConnectTimeout("slow")
+    serve(monkeypatch, boom)
+    assert web.fetch_url("https://a.test/") == {"error": "ConnectTimeout: slow"}
 
 
 def test_scrapling_is_installed_for_rosie():

@@ -57,11 +57,11 @@ def vector_status():
 
 @router.post("/api/vector/settings")
 def vector_settings(body: dict):
-    cfg = config.load()
+    new = {}
     if isinstance(body.get("personality"), str):
-        cfg["vector_personality"] = str(body["personality"])[:2000]
+        new["vector_personality"] = str(body["personality"])[:2000]
     if isinstance(body.get("host"), str):
-        cfg["vector_host"] = str(body["host"]).strip()[:100]
+        new["vector_host"] = str(body["host"]).strip()[:100]
     if "commands" in body:
         cmds = []
         raw = body["commands"] if isinstance(body["commands"], list) else []
@@ -71,35 +71,35 @@ def vector_settings(body: dict):
             phrases = [str(p).strip() for p in c.get("phrases", []) if str(p).strip()][:20]
             if phrases and c.get("action") in ("hold", "release", "say"):
                 cmds.append({"phrases": phrases, "action": c["action"], "text": str(c.get("text", ""))[:500], "reply": str(c.get("reply", ""))[:300]})
-        cfg["vector_commands"] = cmds
+        new["vector_commands"] = cmds
     if body.get("talk_volume") in ("LOW", "MEDIUM_LOW", "MEDIUM", "MEDIUM_HIGH", "HIGH"):
-        cfg["vector_talk_volume"] = body["talk_volume"]
+        new["vector_talk_volume"] = body["talk_volume"]
     if body.get("eyes") in ("rosie", "own"):
-        cfg["vector_eyes"] = body["eyes"]
+        new["vector_eyes"] = body["eyes"]
     if "followup" in body:
-        cfg["vector_followup"] = bool(body["followup"])
+        new["vector_followup"] = bool(body["followup"])
     if isinstance(body.get("life"), str) and body["life"] in vector_life.LEVELS:
-        cfg["vector_life"] = body["life"]
+        new["vector_life"] = body["life"]
     if "pad" in body:
-        cfg["vector_pad"] = bool(body["pad"])
+        new["vector_pad"] = bool(body["pad"])
     if isinstance(body.get("pad_speed"), str) and body["pad_speed"] in vector_pad.SPEEDS:
-        cfg["vector_pad_speed"] = body["pad_speed"]
+        new["vector_pad_speed"] = body["pad_speed"]
     if body.get("stt_model") in ("base.en", "small.en"):
-        cfg["vector_stt_model"] = body["stt_model"]
+        new["vector_stt_model"] = body["stt_model"]
     if body.get("voice") in ("rosie", "vector"):
-        cfg["vector_voice"] = body["voice"]
+        new["vector_voice"] = body["voice"]
     if "quiet_idle" in body:
-        cfg["vector_quiet_idle"] = bool(body["quiet_idle"])
+        new["vector_quiet_idle"] = bool(body["quiet_idle"])
     if "face_seconds" in body:
         try:
-            cfg["vector_face_seconds"] = max(5, min(120, int(body["face_seconds"])))
+            new["vector_face_seconds"] = max(5, min(120, int(body["face_seconds"])))
         except (TypeError, ValueError):
             pass
     if "face_panels" in body:
-        cfg["vector_face_panels"] = [p for p in (body["face_panels"] if isinstance(body["face_panels"], list) else []) if isinstance(p, str) and p in vector_face.PANELS]
+        new["vector_face_panels"] = [p for p in (body["face_panels"] if isinstance(body["face_panels"], list) else []) if isinstance(p, str) and p in vector_face.PANELS]
     if "on" in body:
-        cfg["vector_on"] = bool(body["on"])
-    config.save(cfg)
+        new["vector_on"] = bool(body["on"])
+    cfg = config.update(lambda c: c.update(new))
     global _vector_cache
     _vector_cache = None
     if "quiet_idle" in body or "talk_volume" in body:  # board #788 why-quiet-idle-volume

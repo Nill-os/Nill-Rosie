@@ -785,9 +785,7 @@ def set_server(ssh: str, key: str) -> dict:
         return {"ok": False, "message": "Use user@address, like root@192.168.1.10."}
     if key and not (key.startswith("~/.ssh/") and ".." not in key and re.fullmatch(r"[\w~./-]+", key)):
         return {"ok": False, "message": "The key has to be a file in ~/.ssh, like ~/.ssh/id_ed25519."}
-    cfg = config.load()
-    cfg.update(proxmox_ssh=ssh, proxmox_ssh_key=key)
-    config.save(cfg)
+    config.update(lambda cfg: cfg.update(proxmox_ssh=ssh, proxmox_ssh_key=key))
     return {"ok": True, "message": "Saved. The next check includes it." if ssh else "Saved. Only this PC is checked now."}
 
 

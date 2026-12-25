@@ -57,7 +57,7 @@ def test_text_and_call_phrases_go_to_confirmation_not_straight_out(fake_phone):
     r = fastpath.try_fast("tell Mom that I'm running late")
     assert r["pending"] and "running late" in r["pending"][0]["summary"]
     r = fastpath.try_fast("call Mom")
-    assert r["pending"][0].get("auto") is True and not fake_phone.did("call")
+    assert r["pending"] and not r["pending"][0].get("auto") and not fake_phone.did("call")
 
 
 def test_pronouns_and_non_names_are_not_texted(fake_phone):

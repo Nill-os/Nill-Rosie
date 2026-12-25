@@ -109,6 +109,7 @@ public class RosieAccessibilityService extends AccessibilityService {
         AccessibilityNodeInfo c = n;
         while (c != null && !c.isClickable()) c = c.getParent();
         if (label.isEmpty() && c != null) label = text(c);
+        if (!force && label.trim().isEmpty()) return new JSONObject().put("needs_confirm", true).put("label", "a button with no name").put("app", AppLabel.of(this, pkg));
         if (!force && DANGER.matcher(label).find()) return new JSONObject().put("needs_confirm", true).put("label", label).put("app", AppLabel.of(this, pkg));
         indicator();
         if (c != null && c.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return new JSONObject().put("done", true).put("note", "Tapped '" + label + "'.");

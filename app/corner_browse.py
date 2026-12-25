@@ -28,8 +28,8 @@ MODEL = "huihui_ai/qwen3-abliterated:30b-a3b"
 CTX_OPTIONS = {"num_ctx": 32768}
 KEEP_ALIVE = "10m"
 LIVE = {"set": False}
-VISION_MODEL = "gemma4:12b"
-VISION_CTX = 4096
+VISION_MODEL = "qwen3-vl:4b-instruct"
+VISION_OPTIONS = {"num_ctx": 8192, "num_gpu": 0}
 UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) personal-assistant RosieCorner/1.0 (reads when idle; respects robots.txt)",
       "Accept-Language": "en-US,en;q=0.8"}
 ROBOTS_AGENT = "RosieCorner"
@@ -91,6 +91,9 @@ def blocked_reason(url: str, extra=()) -> str | None:
 
 
 _last_hit: dict[str, float] = {}
+_cooling: dict[str, float] = {}
+REST_S = 900
+NO_TEXT = 80
 _last_any = {"t": 0.0}
 _robots: dict[str, tuple] = {}
 
@@ -102,6 +105,14 @@ def _pause(seconds: float) -> bool:
 def _origin(url: str) -> str:
     p = urllib.parse.urlsplit(url)
     return f"{p.scheme}://{p.netloc.lower()}"
+
+
+def _resting(name: str) -> bool:
+    return _cooling.get(name, 0) > time.time()
+
+
+def _rest(name: str):
+    _cooling[name] = time.time() + REST_S
 
 
 def _polite(url: str, crawl_delay: float = 0.0, site_gap: bool = True) -> bool:
@@ -132,7 +143,7 @@ def robots(url: str) -> tuple[bool, float]:
             rp.parse(r["body"].decode("utf-8", "replace").splitlines())
             hit = (time.time(), rp, float(rp.crawl_delay(ROBOTS_AGENT) or 0))
             corner.log("robots", rurl, status="read")
-        elif "body" in r and 400 <= status < 500:
+        elif "body" in r and 400 <= status < 500 and status != 429:
             hit = (time.time(), None, 0.0)
             corner.log("robots", rurl, status="none", detail=f"no robots.txt ({status}): the site sets no rules")
         else:
@@ -151,9 +162,21 @@ def _strip(h: str) -> str:
     return web._text(h)
 
 
+def _elements(h: str, name: str):
+    pos, closing = 0, re.compile(rf"(?i)</{name}>")
+    for m in re.finditer(rf"(?i)<{name}\b[^<>]*>", h):
+        if m.start() < pos:
+            continue
+        end = closing.search(h, m.end())
+        if not end:
+            return
+        pos = end.end()
+        yield m.group(0), h[m.end():end.start()]
+
+
 def _title(h: str) -> str:
-    m = re.search(r"(?is)<title[^>]*>(.*?)</title>", h)
-    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", m.group(1)))).strip()[:200] if m else ""
+    inner = next((inner for _, inner in _elements(h, "title")), "")
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^<>]+>", "", inner))).strip()[:200]
 
 
 def _attr(tag: str, name: str) -> str:
@@ -163,13 +186,12 @@ def _attr(tag: str, name: str) -> str:
 
 def _links(h: str, base: str, extra=()) -> list[dict]:
     out, seen = [], set()
-    for m in re.finditer(r"(?is)<a\s[^>]*>(.*?)</a>", h):
-        tag = m.group(0)[:m.group(0).find(">") + 1]
+    for tag, inner in _elements(h, "a"):
         href = _attr(tag, "href")
         if not href or href.startswith(("#", "javascript:", "mailto:", "tel:", "data:")) or re.search(r"(?i)\bdownload\b", tag[:200].split("href")[0]):
             continue
         u = urllib.parse.urldefrag(urllib.parse.urljoin(base, href))[0]
-        text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", m.group(1)))).strip()[:100]
+        text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^<>]+>", " ", inner))).strip()[:100]
         if u in seen or u == base or len(text) < 3 or blocked_reason(u, extra):
             continue
         seen.add(u)
@@ -184,7 +206,7 @@ BADGE_RE = re.compile(r"(?i)\.svgz?(?:[?#]|$)|//(?:img\.shields\.io|badgen\.net|
 
 def _images(h: str, base: str, extra=()) -> list[dict]:
     out, seen = [], set()
-    for m in re.finditer(r"(?is)<img\s[^>]*>", h):
+    for m in re.finditer(r"(?is)<img\s[^<>]*>", h):
         tag = m.group(0)
         src = _attr(tag, "src") or _attr(tag, "data-src")
         if not src or src.startswith("data:"):
@@ -215,6 +237,9 @@ def fetch_page(url: str) -> dict | None:
     if prob:
         corner.log("blocked", url, status="blocked", detail=prob)
         return None
+    if _resting(urllib.parse.urlsplit(url).hostname or ""):
+        corner.log("blocked", url, status="slow down", detail="the site asked for fewer requests, so it is left alone for a while")
+        return None
     repo = github_repo(url)
     if repo:
         return _github_page(url, repo, extra)
@@ -234,6 +259,8 @@ def fetch_page(url: str) -> dict | None:
     if r.get("stopped"):
         return None
     final = r.get("url") or url
+    if r.get("status") in (429, 503):
+        _rest(urllib.parse.urlsplit(final).hostname or "")
     if "body" not in r or not (200 <= (r.get("status") or 0) < 300):
         corner.log("page", final, status="failed", detail=(r.get("error") or f"answer {r.get('status')}")[:200])
         return None
@@ -247,13 +274,16 @@ def fetch_page(url: str) -> dict | None:
             corner.log("page", final, status="robots.txt", detail="it sent me to a page that site's robots.txt asks robots not to read")
             return None
     h = r["body"].decode(r.get("encoding") or "utf-8", "replace")
-    if re.search(r"(?is)<input[^>]+type=[\"']?password", h):
+    if re.search(r"(?is)<input[^<>]+type=[\"']?password", h):
         corner.log("page", final, _title(h), status="skipped", detail="a login page")
         return None
     text = _strip(h)
     scanned = injectscan.scan(text)
     if scanned["level"] == "high":
         corner.log("blocked", final, status="injection", detail=", ".join(scanned["hits"]))
+        return None
+    if len(text) < NO_TEXT and re.search(r"(?i)<script", h):
+        corner.log("page", final, _title(h), status="skipped", detail="no readable text without JavaScript")
         return None
     title = _title(h)
     if injectscan.scan(title)["level"] == "high":
@@ -280,8 +310,13 @@ def search_web(query: str) -> list[dict]:
     q = re.sub(r"\s+", " ", str(query)).strip()[:100]
     corner.doing(f"Searching for “{q}”")
     live(f"Searching: {q}")
+    if _resting("web search"):
+        live("Search is resting after being turned away.")
+        return []
     res = web.web_search(q)
     if isinstance(res, dict):
+        if res.get("blocked"):
+            _rest("web search")
         corner.log("search", "", q, status="failed", detail=str(res.get("error", ""))[:200])
         return []
     extra = corner.settings()["corner_block_domains"]
@@ -778,7 +813,7 @@ def look(pic: dict) -> str | None:
         return None
     own = chat_sees()
     body = {"model": MODEL if own else VISION_MODEL, "stream": True, "think": False, "keep_alive": KEEP_ALIVE if own else "5m",
-            "options": {**(CTX_OPTIONS if own else {"num_ctx": VISION_CTX}), "temperature": 0.2, "num_predict": 120},
+            "options": {**(CTX_OPTIONS if own else VISION_OPTIONS), "temperature": 0.2, "num_predict": 120},
             "messages": [{"role": "user", "content": LOOK_PROMPT, "images": [b64]}]}
     text = ""
     try:
@@ -856,7 +891,6 @@ def pictures_step(cands: list[dict], session: dict):
     live(f"Looking at {len(todo)} picture{'s' if len(todo) != 1 else ''}…")
     if not chat_sees():
         session["vision"] = True
-        unload_chat()
     for i, p in enumerate(todo):
         if corner.stopping() or (ns and (corner.owner_recent(corner.LOOK_AWAY_S) or corner.at_pc(s))):
             break
@@ -1066,6 +1100,7 @@ def run_session():
         live("Starting…")
         while True:
             corner.state["session_pages"] = 0
+            corner.prune_trail()
             _cycle(session, found)
             pages += corner.state["session_pages"]
             if corner.stopping() or not corner.state["nonstop"] or not corner.nonstop():

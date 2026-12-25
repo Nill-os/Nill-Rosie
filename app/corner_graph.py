@@ -18,6 +18,7 @@ import atomic  # noqa: E402
 import corner  # noqa: E402
 import ctxsize  # noqa: E402
 import jobs  # noqa: E402
+import llm_lease  # noqa: E402
 import testguard  # noqa: E402
 import timefmt
 import ollama_url
@@ -95,6 +96,8 @@ def wait_reason(now: dt.datetime | None = None) -> str | None:
     now = now or corner._now()
     if corner.GPU_HOLD:
         return corner.GPU_HOLD
+    if llm_lease.active():
+        return llm_lease.REASON
     a, b = corner.paper_window()
     if corner._in_window(now.time(), a, b):
         return f"Paused for the morning paper ({a}–{b})."

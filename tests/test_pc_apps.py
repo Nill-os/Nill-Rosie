@@ -1,3 +1,4 @@
+import os
 import time
 import types
 
@@ -83,3 +84,13 @@ def test_a_token_file_reaches_the_server_as_a_header(tmp_path, monkeypatch):
     assert seen["client"].headers["Authorization"] == "Bearer abc"
     pc_apps._transport({"url": "http://127.0.0.1:1/mcp"})
     assert seen["client"] is None
+
+
+def test_apps_find_programs_in_the_owners_bin_folder(monkeypatch):
+    import pc_tools
+    monkeypatch.setattr(pc_tools, "gui_env", lambda: {"DISPLAY": ":7"})
+    mine = str(pc_apps.HOME / ".local" / "bin")
+    monkeypatch.setenv("PATH", "/usr/bin")
+    assert pc_apps._env() == {"DISPLAY": ":7", "PATH": mine + os.pathsep + "/usr/bin"}
+    monkeypatch.setenv("PATH", mine)
+    assert pc_apps._env()["PATH"] == mine

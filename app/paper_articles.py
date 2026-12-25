@@ -41,7 +41,7 @@ class Fetcher:
     # board #753 safety-polite-article-fetch
 
     def __init__(self, client=None, budget=40, pause=1.0, sleep=time.sleep):
-        self.http, self.budget, self.pause, self.sleep = client or httpx, budget, pause, sleep
+        self.http, self.budget, self.pause, self.sleep = client or web.PublicClient(PAGE_BYTES), budget, pause, sleep
         self.robots, self.last, self.seen, self.used = {}, {}, set(), 0
 
     def _wait(self, host):

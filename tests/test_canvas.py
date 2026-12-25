@@ -135,3 +135,29 @@ def test_the_api_saves_the_link_and_syncs(monkeypatch, tmp_path):
     monkeypatch.setattr(canvas.dt, "date", type("D", (dt.date,), {"today": classmethod(lambda cls: dt.date(2026, 10, 20))}))
     r = c.post("/api/canvas/sync").json()
     assert r["result"]["added"] == 2 and all(call[1] == "test-cal" for call in cal.calls)
+
+
+def test_the_feed_never_follows_a_redirect_into_the_home_network(monkeypatch):
+    import httpx
+    import pytest
+    import web
+    asked = []
+
+    def answer(req):
+        asked.append(req.headers["host"])
+        if len(asked) == 1:
+            return httpx.Response(302, headers={"location": "http://10.0.0.1/admin"})
+        return httpx.Response(200, text="secret")
+    monkeypatch.setattr(web, "_resolve", lambda host: [host])
+    monkeypatch.setattr(web, "_public_transport", httpx.MockTransport(answer))
+    with pytest.raises(ValueError):
+        canvas.fetch("https://93.184.215.14/feed.ics")
+    assert asked == ["93.184.215.14"]
+
+
+def test_the_feed_is_read_from_a_public_address(monkeypatch):
+    import httpx
+    import web
+    monkeypatch.setattr(web, "_resolve", lambda host: [host])
+    monkeypatch.setattr(web, "_public_transport", httpx.MockTransport(lambda req: httpx.Response(200, text=FEED, headers={"content-type": "text/calendar"})))
+    assert canvas.fetch("https://93.184.215.14/feed.ics").strip() == FEED.strip()

@@ -1,0 +1,30 @@
+[package]
+name = "rosie-gateway"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bytes = "1"
+flate2 = "1"
+hmac = "0.13"
+http-body-util = "0.1"
+httpdate = "1"
+hyper = { version = "1", features = ["http1", "client", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+nix = { version = "0.30", features = ["process", "signal", "user"] }
+percent-encoding = "2"
+sha2 = "0.11"
+subtle = "2"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+
+[dev-dependencies]
+http-body-util = { version = "0.1", features = ["channel"] }
+tempfile = "3"
+
+[profile.release]
+strip = true
+lto = "thin"
+
+[lints.rust]
+unsafe_code = "deny"

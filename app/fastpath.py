@@ -7,6 +7,7 @@ import phone
 import tasks
 import workflows
 import timefmt
+import when as when_mod
 
 R = re.I
 
@@ -16,15 +17,29 @@ def _clean(s: str) -> str:
 
 
 def _time_words(s: str):
-    m = re.search(r"\b((?:in \d+(?:\.\d+)? ?(?:minutes?|mins?|hours?|hrs?|days?))|(?:(?:tomorrow|tonight|today|this (?:morning|afternoon|evening)|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?: (?:at|around))? ?\d{0,2}(?::\d{2})? ?(?:am|pm)?)|(?:at \d{1,2}(?::\d{2})? ?(?:am|pm)?(?: (?:tomorrow|today|tonight))?))\s*$", s, R)
+    m = re.search(r"\b((?:in \d+(?:\.\d+)? ?(?:minutes?|mins?|hours?|hrs?|days?))|(?:(?:tomorrow|tonight|today|this (?:morning|afternoon|evening)|(?:on )?(?:(?:next|this) )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))(?: (?:at|around))? ?\d{0,2}(?::\d{2})? ?(?:am|pm)?)|(?:at \d{1,2}(?::\d{2})? ?(?:am|pm)?(?: (?:tomorrow|today|tonight))?))\s*$", s, R)
     if m:
         return s[:m.start()].strip(" ,"), m.group(1).strip()
     return s, ""
 
 
+def _later_date(s: str):
+    m = re.match(r"^(.*?\S)(?<!\bfor)(?<!\bof)(?<!\bthe)(?<!\bbefore)(?<!\bafter)(?<!\buntil)(?: due| by)? (next (?:week|month|year))$", s, R)
+    return (m.group(1).strip(" ,"), m.group(2)) if m else (s, "")
+
+
 def _lead_time(s: str):
     m = re.match(r"^(in \d+ ?(?:minutes?|mins?|hours?|hrs?)|at \d{1,2}(?::\d{2})? ?(?:am|pm)?|tomorrow(?: at \d{1,2}(?::\d{2})? ?(?:am|pm)?)?)[, ]+(.*)$", s, R)
     return (m.group(2), m.group(1)) if m else (s, "")
+
+
+def _more_date(what: str) -> bool:
+    if re.search(r"\b(every|each|daily|weekly)\b", what, R):
+        return True
+    try:
+        return when_mod.has_date(what, workflows.today())
+    except ValueError:
+        return True
 
 
 def _phone_ok() -> bool:
@@ -54,7 +69,10 @@ def try_fast(text: str, now: dt.datetime | None = None):
         what, when = _time_words(body)
         if not when:
             what, when = _lead_time(body)
+        what = re.sub(r"^to ", "", what, flags=R)
         if what and when:
+            if _more_date(what):
+                return None
             try:
                 r = inbox.add_reminder(what, when)
             except ValueError as e:
@@ -89,10 +107,17 @@ def try_fast(text: str, now: dt.datetime | None = None):
     if m:
         body = m.group(1)
         what, when = _time_words(body)
+        if not when:
+            what, when = _later_date(what)
         if what:
+            if when and _more_date(what):
+                return None
             if when.startswith("at"):
                 return None  # board #728 why-clock-time-not-date
-            due = workflows.resolve_due(when) if when else None
+            try:
+                due = workflows.resolve_due(when) if when else None
+            except ValueError as e:
+                return _result(str(e))
             r = tasks.add(what, due)
             return _result(f"Task added: {what}" + (f", due {due}." if due else "."), "add_task", {"title": what, "due": due}, r)
 

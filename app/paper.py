@@ -22,6 +22,7 @@ import config
 import ctxsize
 import gcal
 import gmail
+import llm_lease
 import web
 import timefmt
 import ollama_url
@@ -171,88 +172,89 @@ def _feed_url_ok(u) -> bool:
 def save_settings(new: dict) -> dict:
     if not isinstance(new, dict):
         raise ValueError("Settings must be a JSON object.")
-    cfg = config.load()
-    cur = cfg.get("paper") if isinstance(cfg.get("paper"), dict) else {}
-    cur = dict(cur)
-    for k, v in new.items():
-        if k in ("on", "print_on", "email_on", "print_dark"):
-            if not isinstance(v, bool):
-                raise ValueError(f"{k} must be on or off.")
-        elif k == "time":
-            if not (isinstance(v, str) and TIME_RE.match(v)):
-                raise ValueError("The time must look like 06:00.")
-        elif k == "title":
-            if not (isinstance(v, str) and 1 <= len(v.strip()) <= 40):
-                raise ValueError("The paper's name must be 1 to 40 characters.")
-            v = v.strip()
-        elif k == "place":
-            if not (isinstance(v, str) and 1 <= len(v.strip()) <= 60):
-                raise ValueError("The weather place must be 1 to 60 characters.")
-            v = v.strip()
-        elif k == "printer":
-            if not (isinstance(v, str) and (not v.strip() or PRINTER_RE.match(v.strip()))):
-                raise ValueError("The printer is a print queue name like My_Printer (or empty for the default printer).")
-            v = v.strip()
-        elif k == "pages":
-            if v not in (2, 4):
-                raise ValueError("Pages must be 4 or 2.")
-        elif k == "look":
-            if v not in LOOKS:
-                raise ValueError("The look must be cyberdeck, newsprint or plain.")
-        elif k == "masthead":
-            if v not in ("mono", "blackletter"):
-                raise ValueError("The masthead is mono or blackletter.")
-        elif k == "sudoku":
-            if v not in SUDOKU_LEVELS:
-                raise ValueError("The Sudoku level is beginner, easy or medium.")
-        elif k == "cipher":
-            if v not in CIPHER_LEVELS:
-                raise ValueError("The cipher level is beginner, easy, medium, medium-hard or hard.")
-        elif k == "copies":
-            if not (isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= 3):
-                raise ValueError("Copies must be 1, 2 or 3.")
-        elif k == "sections":
-            if not (isinstance(v, dict) and all(x in dict(SECTIONS) and isinstance(b, bool) for x, b in v.items())):
-                raise ValueError("Unknown section.")
-            v = {**(cur.get("sections") or {}), **v}
-        elif k == "feeds":
-            if not (isinstance(v, dict) and all(sec in NEWS and isinstance(lst, list) for sec, lst in v.items())):
-                raise ValueError("Feeds must be listed by section.")
-            clean = dict(cur.get("feeds") or {})
-            for sec, lst in v.items():
-                rows = []
-                for f in lst[:12]:
-                    if not (isinstance(f, dict) and _feed_url_ok(f.get("url"))):
-                        raise ValueError("Each feed needs an https:// address.")
-                    rows.append({"name": str(f.get("name") or urlparse(f["url"]).hostname)[:40], "url": f["url"]}
-                                | ({"site": str(f["site"])[:80]} if isinstance(f.get("site"), str) and re.fullmatch(r"[a-z0-9.-]{3,80}", f["site"]) else {}))
-                clean[sec] = rows
-            v = clean
-        elif k == "subreddits":
-            if not (isinstance(v, dict) and all(sec in SUBREDDITS and isinstance(lst, list) for sec, lst in v.items())):
-                raise ValueError("Subreddits must be listed by section.")
-            for lst in v.values():
-                if not all(isinstance(x, str) and SUBREDDIT_RE.match(x.removeprefix("r/")) for x in lst):
-                    raise ValueError("A subreddit name is letters, numbers and _ only (like meshtastic).")
-            v = {**(cur.get("subreddits") or {}), **{sec: [x.removeprefix("r/") for x in lst][:8] for sec, lst in v.items()}}
-        elif k == "watch":
-            if not (isinstance(v, list) and all(isinstance(x, str) and 2 <= len(x.strip()) <= 40 for x in v)):
-                raise ValueError("Each topic is 2 to 40 characters.")
-            v = [x.strip() for x in v][:20]
-        elif k == "email_to":
-            if not (isinstance(v, list) and len(v) <= 3 and all(isinstance(x, str) and EMAIL_RE.match(x.strip()) for x in v)):
-                raise ValueError("Up to 3 email addresses, each like you@example.com.")
-            v = [x.strip().lower() for x in v]
-        elif k == "hide_senders":
-            if not (isinstance(v, list) and len(v) <= 30 and all(isinstance(x, str) and DOMAIN_RE.match(x.strip().lower()) for x in v)):
-                raise ValueError("Up to 30 sender domains, each like lender.example (no spaces).")
-            v = [x.strip().lower().lstrip("@") for x in v]
-        else:
-            raise ValueError(f"Unknown setting: {k}")
-        cur[k] = v
-    cfg["paper"] = cur
-    config.save(cfg)
-    return settings(cfg)
+
+    def change(cfg):
+        cur = cfg.get("paper") if isinstance(cfg.get("paper"), dict) else {}
+        cur = dict(cur)
+        for k, v in new.items():
+            if k in ("on", "print_on", "email_on", "print_dark"):
+                if not isinstance(v, bool):
+                    raise ValueError(f"{k} must be on or off.")
+            elif k == "time":
+                if not (isinstance(v, str) and TIME_RE.match(v)):
+                    raise ValueError("The time must look like 06:00.")
+            elif k == "title":
+                if not (isinstance(v, str) and 1 <= len(v.strip()) <= 40):
+                    raise ValueError("The paper's name must be 1 to 40 characters.")
+                v = v.strip()
+            elif k == "place":
+                if not (isinstance(v, str) and 1 <= len(v.strip()) <= 60):
+                    raise ValueError("The weather place must be 1 to 60 characters.")
+                v = v.strip()
+            elif k == "printer":
+                if not (isinstance(v, str) and (not v.strip() or PRINTER_RE.match(v.strip()))):
+                    raise ValueError("The printer is a print queue name like My_Printer (or empty for the default printer).")
+                v = v.strip()
+            elif k == "pages":
+                if v not in (2, 4):
+                    raise ValueError("Pages must be 4 or 2.")
+            elif k == "look":
+                if v not in LOOKS:
+                    raise ValueError("The look must be cyberdeck, newsprint or plain.")
+            elif k == "masthead":
+                if v not in ("mono", "blackletter"):
+                    raise ValueError("The masthead is mono or blackletter.")
+            elif k == "sudoku":
+                if v not in SUDOKU_LEVELS:
+                    raise ValueError("The Sudoku level is beginner, easy or medium.")
+            elif k == "cipher":
+                if v not in CIPHER_LEVELS:
+                    raise ValueError("The cipher level is beginner, easy, medium, medium-hard or hard.")
+            elif k == "copies":
+                if not (isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= 3):
+                    raise ValueError("Copies must be 1, 2 or 3.")
+            elif k == "sections":
+                if not (isinstance(v, dict) and all(x in dict(SECTIONS) and isinstance(b, bool) for x, b in v.items())):
+                    raise ValueError("Unknown section.")
+                v = {**(cur.get("sections") or {}), **v}
+            elif k == "feeds":
+                if not (isinstance(v, dict) and all(sec in NEWS and isinstance(lst, list) for sec, lst in v.items())):
+                    raise ValueError("Feeds must be listed by section.")
+                clean = dict(cur.get("feeds") or {})
+                for sec, lst in v.items():
+                    rows = []
+                    for f in lst[:12]:
+                        if not (isinstance(f, dict) and _feed_url_ok(f.get("url"))):
+                            raise ValueError("Each feed needs an https:// address.")
+                        rows.append({"name": str(f.get("name") or urlparse(f["url"]).hostname)[:40], "url": f["url"]}
+                                    | ({"site": str(f["site"])[:80]} if isinstance(f.get("site"), str) and re.fullmatch(r"[a-z0-9.-]{3,80}", f["site"]) else {}))
+                    clean[sec] = rows
+                v = clean
+            elif k == "subreddits":
+                if not (isinstance(v, dict) and all(sec in SUBREDDITS and isinstance(lst, list) for sec, lst in v.items())):
+                    raise ValueError("Subreddits must be listed by section.")
+                for lst in v.values():
+                    if not all(isinstance(x, str) and SUBREDDIT_RE.match(x.removeprefix("r/")) for x in lst):
+                        raise ValueError("A subreddit name is letters, numbers and _ only (like meshtastic).")
+                v = {**(cur.get("subreddits") or {}), **{sec: [x.removeprefix("r/") for x in lst][:8] for sec, lst in v.items()}}
+            elif k == "watch":
+                if not (isinstance(v, list) and all(isinstance(x, str) and 2 <= len(x.strip()) <= 40 for x in v)):
+                    raise ValueError("Each topic is 2 to 40 characters.")
+                v = [x.strip() for x in v][:20]
+            elif k == "email_to":
+                if not (isinstance(v, list) and len(v) <= 3 and all(isinstance(x, str) and EMAIL_RE.match(x.strip()) for x in v)):
+                    raise ValueError("Up to 3 email addresses, each like you@example.com.")
+                v = [x.strip().lower() for x in v]
+            elif k == "hide_senders":
+                if not (isinstance(v, list) and len(v) <= 30 and all(isinstance(x, str) and DOMAIN_RE.match(x.strip().lower()) for x in v)):
+                    raise ValueError("Up to 30 sender domains, each like lender.example (no spaces).")
+                v = [x.strip().lower().lstrip("@") for x in v]
+            else:
+                raise ValueError(f"Unknown setting: {k}")
+            cur[k] = v
+        cfg["paper"] = cur
+
+    return settings(config.update(change))
 
 
 def recipients(s=None) -> list[str]:
@@ -314,7 +316,7 @@ def log(msg):
 def _get(url, client=None, limit=FEED_BYTES, accept=None):
     if web._private_host(url):
         raise RuntimeError("that address is on this computer or the home network")
-    http = client or httpx
+    http = client or web.PublicClient(limit)
     r = http.get(url, headers={**UA, **({"Accept": accept} if accept else {})}, timeout=20, follow_redirects=True)
     if r.status_code >= 400:
         raise RuntimeError(f"HTTP {r.status_code}")
@@ -633,6 +635,9 @@ def fallback_summary(text: str, cap=260) -> str:
     return out if len(out) <= cap else out[:cap].rsplit(" ", 1)[0] + "…"
 
 
+LEASE_WAIT_S = 60
+
+
 class Model:
 
     def __init__(self, post=None, budget_s=MODEL_PAPER_S, max_calls=MODEL_MAX_CALLS):
@@ -641,6 +646,8 @@ class Model:
 
     def ask(self, system, user, max_tokens=120, schema=None) -> str | None:
         if self.down or self.left <= 0 or time.monotonic() > self.deadline:
+            return None
+        if not llm_lease.wait(min(LEASE_WAIT_S, self.deadline - time.monotonic())):
             return None
         self.left -= 1
         self.used += 1
@@ -912,6 +919,18 @@ def _event_clear(e: dict) -> bool:
     return not paper_privacy.private(e["title"], place) and not paper_privacy.private(clean_title(e["title"], e["start"]), place[:80])
 
 
+def _event_days(e: dict) -> tuple[dt.date, dt.date]:
+    first = last = dt.date.fromisoformat(e["start"][:10])
+    if e.get("end"):
+        if e["all_day"]:
+            last = dt.date.fromisoformat(e["end"][:10]) - dt.timedelta(days=1)
+        else:
+            begin, end = dt.datetime.fromisoformat(e["start"]), dt.datetime.fromisoformat(e["end"])
+            if end - begin >= dt.timedelta(days=1):
+                last = (end - dt.timedelta(seconds=1)).date()
+    return first, max(first, last)
+
+
 def front(s, today: dt.date, deliv: dict, weather_fn=None) -> dict:
     import paper_privacy
     import tasks
@@ -927,9 +946,17 @@ def front(s, today: dt.date, deliv: dict, weather_fn=None) -> dict:
     evs = [e for e in evs if _event_clear(e)]
     deliv = private_out(deliv)
     t = today.isoformat()
-    todays = [e for e in evs if e["start"][:10] == t]
-    for e in todays:
-        if e["all_day"]:
+    spans = [(*_event_days(e), e) for e in evs]
+    todays = []
+    for first, last, e in spans:
+        if not first <= today <= last:
+            continue
+        todays.append(e if first == today else e | {"all_day": True})
+        if first < today == last and not e["all_day"]:
+            out["agenda"].append({"time": f"Until {_clock(e['end'])}", "what": clean_title(e["title"], e["start"]),
+                                  "note": e.get("location", "")[:80], "tag": tag_event(e), "sort": "00"}
+                                 | ({"_fake": True} if e.get("_fake") else {}))
+        elif e["all_day"] or first < today:
             out["agenda"].append({"time": "All day", "what": e["title"], "note": e.get("location", ""),
                                   "tag": tag_event(e) or "ALL DAY", "sort": "00"})
         else:
@@ -944,10 +971,18 @@ def front(s, today: dt.date, deliv: dict, weather_fn=None) -> dict:
         out["agenda"].append({"time": "", "what": x["title"], "note": "", "tag": "DUE", "sort": "98"})
     out["agenda"].sort(key=lambda a: a["sort"])
     by_day: dict = {}
-    for e in evs:
-        if e["start"][:10] > t:
-            title = clean_title(e["title"], e["start"])
-            by_day.setdefault(e["start"][:10], []).append(title if e["all_day"] or has_time(title) else f"{title} at {_short_clock(e['start'])}")
+    for first, last, e in spans:
+        title = clean_title(e["title"], e["start"])
+        day = max(first, today + dt.timedelta(days=1))
+        while day <= min(last, today + dt.timedelta(days=6)):
+            if e["all_day"] or first < day < last or (day == first and has_time(title)):
+                line = title
+            elif day == first:
+                line = f"{title} at {_short_clock(e['start'])}"
+            else:
+                line = f"{title} until {_short_clock(e['end'])}"
+            by_day.setdefault(day.isoformat(), []).append(line)
+            day += dt.timedelta(days=1)
     for d in sorted(by_day)[:6]:
         kept: list = []
         for line in by_day[d][:8]:

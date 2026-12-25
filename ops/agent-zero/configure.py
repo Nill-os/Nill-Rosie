@@ -93,9 +93,7 @@ def main():
     a0.relocate()
     a0.write_include()
     import config
-    cfg = config.load()
-    cfg["brain"] = "agent_zero"  # board #807 owner-agent-zero-brain
-    config.save(cfg)
+    config.update(lambda cfg: cfg.update(brain="agent_zero"))  # board #807 owner-agent-zero-brain
     subprocess.run(["docker", "restart", CONTAINER], capture_output=True, timeout=120)
     print("   Agent Zero is connected to Rosie and answers her chat (preset " + PRESET + ", model " + model + ").")
 

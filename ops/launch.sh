@@ -11,4 +11,14 @@ if [ ! -f "$D/app/server.py" ]; then
 fi
 export ROSIE_SLOT="$ACTIVE"
 V="${ROSIE_VENV:-$D/.venv}"; [ -x "$V/bin/uvicorn" ] || V="$(dir_for A)/.venv"
+GW="$D/gateway/target/release/rosie-gateway"
+if [ "${ROSIE_GATEWAY:-1}" != "0" ] && [ -f "$D/gateway/Cargo.toml" ] && [ -x "$GW" ]; then
+  export ROSIE_UVICORN="$V/bin/uvicorn"
+  cd "$D/app" && timeout 5 "$GW" --check && exec "$GW"
+  export ROSIE_PLAIN=1
+  echo "$(date -Is) the gateway in slot $ACTIVE did not start, using Python alone" >> "$OPS/events.log"
+elif [ "${ROSIE_GATEWAY:-1}" != "0" ] && [ -f "$D/gateway/Cargo.toml" ]; then
+  export ROSIE_PLAIN=1
+  echo "$(date -Is) the gateway in slot $ACTIVE is not built, using Python alone" >> "$OPS/events.log"
+fi
 cd "$D/app" && exec "$V/bin/uvicorn" server:app --host 127.0.0.1 --port "${ROSIE_PORT:-8765}" --timeout-graceful-shutdown 3

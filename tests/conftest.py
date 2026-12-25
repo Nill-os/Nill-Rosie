@@ -17,6 +17,7 @@ for _k, _v in {"ROSIE_OPS_DIR": "rosie-ops", "ROSIE_CHATS_DB": "chats.db", "ROSI
                "ROSIE_BACKUP_DIR": "backups", "ROSIE_BACKUP_CONF": "backup-conf", "ASSISTANT_MCP_AUDIT": "mcp_audit.log",
                "ASSISTANT_SEARCH_DB": "search.db", "ASSISTANT_VAULT": "vault"}.items():
     os.environ[_k] = str(_SANDBOX / _v)
+os.environ["ROSIE_LLM_LEASE"] = str(_SANDBOX / "llm-lease" / "companion")
 os.environ["ROSIE_PORT"] = "1"  # board #830 safety-never-live-port
 os.environ["TZ"] = "America/Los_Angeles"
 if hasattr(time, "tzset"):
@@ -60,13 +61,15 @@ ALWAYS = ("config", "tasks", "inbox", "chats", "memory", "lessons", "proposals",
 ALWAYS += ("peer_tasks", "pc_apps")
 PATCHES += [("pc_apps", "EXTRA", "pc_apps.json"), ("pc_apps", "SHOTS", "app-shots")]
 PATCHES += [("peer_tasks", "DIR", "peer_tasks"), ("peer_tasks", "RUNS", "peer_tasks/runs.json")]
+PATCHES += [("workqueue", "DB", "workqueue.db"), ("hosts", "FILE", "gateway_hosts.txt")]
+ALWAYS += ("workqueue", "hosts")
 
 
 # board #830 owner-linux-only-tests
 LINUX_ONLY = ["test_agentdeck.py", "test_backup.py", "test_slots.py", "test_selfdev.py", "test_skill_sync.py", "test_a0_monitor.py",
               "test_audit_1020.py", "test_vector.py", "test_vector_pad.py", "test_vector_menu.py", "test_vector_life.py", "test_vector_talk.py", "test_terminals.py", "test_dictation.py", "test_overlay.py", "test_meetings.py",
               "test_power.py", "test_security_watch.py",
-              "test_netretry.py", "test_unit_templates.py", "test_phone_install.py", "test_dictation_cookie.py"]
+              "test_netretry.py", "test_unit_templates.py", "test_phone_install.py", "test_dictation_cookie.py", "test_gateway.py"]
 collect_ignore = LINUX_ONLY if sys.platform == "win32" else []
 
 

@@ -21,12 +21,18 @@ def test_a_failed_auto_sort_is_tried_once_per_version_of_the_pad_and_says_it_fai
     monkeypatch.setattr(inbox, "add", lambda kind, title, *a, **k: notes.append(title))
     monkeypatch.setattr(automations, "_scratch_tried", {})
     cfg = {"scratch_mode": "auto", "scratch_min_lines": 3, "scratch_idle_min": 30}
+    def sort(at):
+        automations.job_scratch(at, cfg)
+        for t in list(automations._slow.values()):
+            t.join(5)
+
+    monkeypatch.setattr(automations, "_slow", {})
     for m in range(5):
-        automations.job_scratch(NOW + dt.timedelta(minutes=m), cfg)
+        sort(NOW + dt.timedelta(minutes=m))
     assert len(calls) == 1 and notes == ["Couldn't sort your scratch pad"]
     workflows.SCRATCH.write_text("buy milk\ncall mom\nfix bike\nnew line\n")
     os.utime(workflows.SCRATCH, (old, old + 1))
-    automations.job_scratch(NOW + dt.timedelta(minutes=9), cfg)
+    sort(NOW + dt.timedelta(minutes=9))
     assert len(calls) == 2
 
 

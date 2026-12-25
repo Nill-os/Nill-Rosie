@@ -70,7 +70,7 @@ def find(text):
 
 def delete(task_id):
     with _db() as c:
-        c.execute("DELETE FROM tasks WHERE id=?", (task_id,))
+        return c.execute("DELETE FROM tasks WHERE id=?", (task_id,)).rowcount > 0
 
 
 def reopen(task_id):

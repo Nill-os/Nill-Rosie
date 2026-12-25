@@ -1,3 +1,4 @@
+import contextlib
 import copy
 import json
 import threading
@@ -5,6 +6,8 @@ from pathlib import Path
 
 PATH = Path(__file__).resolve().parent.parent / "data" / "config.json"
 DEFAULTS = {
+    "workqueue_on": True,
+    "workqueue_idle_min": 10,
     "chat_model": "huihui_ai/qwen3-abliterated:30b-a3b",
     "token_report_on": True,
     "token_goal_main_share": 50,
@@ -83,7 +86,7 @@ DEFAULTS = {
     "dictation_source": "default",
     "dictation_notify": True,
     "sms_confirm": "ask",
-    "call_confirm": "announce",
+    "call_confirm": "ask",
     "ai_on": True,
     "ai_hotkey": "Alt_R",
     "ai_orb_on": True,
@@ -133,7 +136,7 @@ def _read_file():
         st = PATH.stat()
     except OSError:
         return None, None
-    sig = (str(PATH), st.st_mtime_ns, st.st_size)
+    sig = (str(PATH), st.st_ino, st.st_mtime_ns, st.st_size)
     with _cache_lock:
         if _cache["sig"] == sig:
             return sig, _cache["data"]
@@ -161,13 +164,52 @@ def load():
     return copy.deepcopy(cfg)
 
 
-_lock = threading.Lock()
+_lock = threading.RLock()
+_held = 0
+
+
+def _flock(f):
+    try:
+        import fcntl
+    except ImportError:
+        import msvcrt
+        msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
+    else:
+        fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+
+
+@contextlib.contextmanager
+def _locked():
+    import testguard
+    global _held
+    with _lock:
+        if _held:
+            yield
+            return
+        path = testguard.check(PATH.with_name(PATH.name + ".lock"))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a+") as f:
+            f.seek(0)
+            _flock(f)
+            _held += 1
+            try:
+                yield
+            finally:
+                _held -= 1
+
+
+def update(fn):
+    with _locked():
+        cfg = load()
+        fn(cfg)
+        save(cfg)
+    return cfg
 
 
 def save(cfg):
     # board #718 safety-keep-broken-settings
     import atomic
-    with _lock:
+    with _locked():
         if PATH.exists():
             try:
                 json.loads(PATH.read_text())

@@ -15,6 +15,7 @@ from pathlib import Path
 
 import a0_host
 import atomic
+import local_only
 import skills
 import testguard
 
@@ -368,7 +369,9 @@ def _state() -> dict:
 
 def sync() -> dict:
     with _lock:
-        have = {"library": library_skills(), "claude": claude_skills(), "rosie": rosie_skills(), "agent-zero": a0_skills(), "bundle": bundle_skills()}
+        cut = local_only.on()
+        agents = ("rosie", "agent-zero") if cut else ("claude", "rosie", "agent-zero")
+        have = {"library": library_skills(), "claude": {} if cut else claude_skills(), "rosie": rosie_skills(), "agent-zero": a0_skills(), "bundle": bundle_skills()}
         everything: dict = {}
         for agent in ("library", "claude", "rosie", "agent-zero", "bundle"):
             for n, src in have[agent].items():
@@ -379,7 +382,7 @@ def sync() -> dict:
         for n, src in everything.items():
             files = _files(src)
             digest = _digest(files, src["origin"] + (f"@{src['dir']}" if src["from"] == "bundle" else ""))
-            for agent in ("claude", "rosie", "agent-zero"):
+            for agent in agents:
                 if agent == src["from"] or n in have[agent]:
                     continue
                 if agent == "claude" and not CLAUDE.exists():
@@ -414,7 +417,7 @@ def sync() -> dict:
                     out["kept_own"].append(key)
         for key in set(st) - set(new):
             agent, _, n = key.partition(":")
-            if agent == "agent-zero" and not a0_ok:
+            if agent not in agents or agent == "agent-zero" and not a0_ok:
                 new[key] = st[key]
                 continue
             try:
@@ -423,7 +426,7 @@ def sync() -> dict:
             except (OSError, subprocess.SubprocessError):
                 new[key] = st[key]
         for n in sorted(_private_names() - set(everything)):
-            for agent in ("claude", "rosie", "agent-zero"):
+            for agent in agents:
                 if agent == "agent-zero" and not a0_ok:
                     continue
                 try:

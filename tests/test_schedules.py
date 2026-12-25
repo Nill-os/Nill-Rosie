@@ -129,3 +129,24 @@ def test_notify_gets_reply_and_tool_api():
     assert schedules.tool("list")["schedules"][0]["prompt"] == "again"
     assert schedules.tool("nope")["error"]
     assert schedules.api_list()["max"] == schedules.MAX_ACTIVE
+
+
+def test_an_approval_a_scheduled_run_needs_is_not_lost(monkeypatch):
+    import actions
+    import agent
+    import proposals
+
+    def fake_chat(history, text, mode="auto", **kw):
+        card = actions.queue_tool("add_task", {"title": "x"}, "Add the task x")
+        return "Ready.", [{"token": card["token"], "summary": card["summary"], "risk_text": card["risk_text"]}], []
+    monkeypatch.setattr(agent, "chat", fake_chat)
+    ran = []
+    monkeypatch.setitem(actions._executors, "tool", lambda n, a: ran.append(n) or {"status": "done"})
+    schedules.add("do the thing", "in 1 hour", now=NOW)
+    said = []
+    schedules.run_due(NOW + dt.timedelta(hours=2), notify=lambda item, ok, text: said.append(text))
+    waiting = proposals.list_()
+    assert [p["kind"] for p in waiting] == ["queued_action"] and ran == []
+    assert "OK" in said[0]
+    proposals.approve(waiting[0]["id"])
+    assert ran == ["add_task"]

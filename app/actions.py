@@ -1,8 +1,10 @@
 # board #700 safety-confirm-by-user-only
 import datetime as dt
+import json
 import re
 import secrets
 import time
+import unicodedata
 
 import gcal
 import policy
@@ -42,6 +44,7 @@ def _queue(kind, summary, payload):
     tool = payload.get("name", kind) if isinstance(payload, dict) else kind
     args = payload.get("args") if isinstance(payload, dict) else None
     label = policy.risk("exec", " ".join([summary] + [str(args[k])[:4000] for k in ("command", "text") if k in args]) if isinstance(args, dict) else summary, tool)
+    summary = _pending[token]["summary"] = visible(summary)
     return {"status": "needs_confirmation", "token": token, "summary": summary, "risk": label, "risk_text": f"{label['level']} risk: {label['reason']}"}
 
 
@@ -50,6 +53,83 @@ _executors: dict = {}
 
 def register_executor(kind, fn):
     _executors[kind] = fn
+
+
+CARD_MAX = 12000
+CARD_TOTAL = 29000
+_WORDS = ("content", "code", "text", "body", "command", "prompt", "job", "task", "goal")
+_BLANK = re.compile(r"\s{20,}")
+_RUN = re.compile(r"(?:\[hidden U\+[0-9A-F]{4,6}\]\s*){4,}")
+_FILLERS = set("\u034f\u115f\u1160\u17b4\u17b5\u2028\u2029\u2800\u3164\uffa0\ufffc\U00016fe4\U0001bc9d\U0001d159")
+
+
+def _suspect(c):
+    return c not in "\n\t" and (c in _FILLERS or "\ufe00" <= c <= "\ufe0f" or "\U000e0000" <= c <= "\U000e0fff"
+                               or "\u180b" <= c <= "\u180f" or unicodedata.category(c) in ("Cc", "Cf", "Cs", "Co", "Cn"))
+
+
+def _joins(s, i):
+    c, a, b = s[i], s[i - 1:i], s[i + 1:i + 2]
+    if c == "\ufe0f":
+        return b == "\u20e3" or (a > "\x7f" and not _suspect(a))
+    if c == "\u200d" and a and b and (a == "\ufe0f" or unicodedata.category(a) in ("So", "Sk")) and unicodedata.category(b) == "So":
+        return True
+    return c in "\u200c\u200d" and all("\u0600" <= x <= "\u0dff" and not _suspect(x) for x in (a, b))
+
+
+def visible(text, limit=CARD_MAX):
+    # board #4493 why-cards-show-everything
+    s, gone = str(text).replace("\r\n", "\n"), 0
+    if len(s) > 8 * limit:
+        gone = len(s) - 8 * limit
+        note = f" [{gone} more characters not shown here] "
+        s, gone = s[:4 * limit] + note + s[-4 * limit:], gone - len(note)
+    bad = "".join(c for c in set(s) if _suspect(c))
+    if bad:
+        s = re.sub("[" + re.escape(bad) + "]", lambda m: m[0] if _joins(s, m.start()) else f"[hidden U+{ord(m[0]):04X}]", s)
+        s = _RUN.sub(lambda m: f" [{m[0].count('[hidden')} hidden characters] ", s)
+    s = _BLANK.sub(lambda m: f" [{len(m[0])} blank characters] ", s)
+    if len(s) > limit:
+        half = limit // 2
+        s = f"{s[:half]} [{len(s) - 2 * half + gone} more characters not shown here] {s[-half:]}"
+    return s
+
+
+def one_line(text):
+    return " \u23ce ".join(x.strip() for x in visible(text).splitlines() if x.strip())
+
+
+def _texts(args):
+    return {k: v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, default=str) for k, v in args.items() if k != "_confirmed"}
+
+
+def _said(text, summary):
+    return "\n" not in text and visible(text) in summary
+
+
+def unseen_args(args, summary):
+    texts = _texts(args or {})
+    if not texts or (list(texts) == ["command"] and len(texts["command"]) > 3 and summary.endswith(": " + texts["command"]) and _said(texts["command"], summary)):
+        return ""
+    return visible("\n".join(f"{visible(k, 80)}: {visible(t) if t else '(empty)'}" for k, t in texts.items()), CARD_TOTAL)
+
+
+def _unsaid(args, summary):
+    texts, made = _texts(args), bool(args.get("_confirmed"))
+    if made:
+        return any((len(t) > 25 or k in _WORDS) and k not in ("nid", "event_id") and not _said(t, summary) for k, t in texts.items())
+    return any(not _said(t, summary) or (len(t) < 12 and bool(unseen_args(args, summary))) for t in texts.values())
+
+
+def with_detail(pending):
+    out = []
+    for p in pending or []:
+        a = _pending.get(p.get("token")) or {}
+        args = ((a.get("payload") or {}).get("args") or {}) if a.get("kind") == "tool" else {}
+        said = p.get("summary") or ""
+        more = unseen_args(args, said)
+        out.append({**p, **({"detail": more} if more else {}), **({"unsaid": True} if _unsaid(args, said) else {})})
+    return out
 
 
 def queue_tool(name, args, summary):

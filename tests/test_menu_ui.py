@@ -39,25 +39,25 @@ def test_without_a_layout_the_menu_is_the_built_in_one(ui):
 
 
 def test_a_new_page_joins_its_own_group_and_a_removed_page_is_dropped(ui):
-    assert ui["newPageHome"] == "Work"
+    assert ui["newPageHome"] == "More"
     assert ui["homeGone"] == ["", "settings"]  # board #869 why-settings-last
     assert ui["dropped"] == [False, False, 1]
 
 
 def test_a_page_with_tabs_moves_as_one_entry_and_its_old_route_still_lights_it(ui):
-    assert ui["tabMoved"] == ["Work", False] and ui["tabActive"] == "brief"
+    assert ui["tabMoved"] == ["System", True] and ui["tabActive"] == "brief"
 
 
 def test_hidden_pages_stay_out_of_a_custom_menu(ui):
-    assert ui["navShown"][0].startswith("First") and "✓Tasks" in ui["navShown"] and "⌂Home" not in ui["navShown"]
+    assert ui["navShown"][0].startswith("First") and "✓Tasks" in ui["navShown"] and not any(x.endswith("Chat") for x in ui["navShown"])
 
 
 def test_the_editor_moves_pages_up_down_to_a_group_and_by_drag(ui):
-    assert ui["cards"] >= 6 and ui["hasHandles"] and ui["statusAria"] == "polite"
-    assert ui["firstRows"][:3] == ["home", "inbox", "calendar"]
-    assert ui["afterUp"][:2] == ["inbox", "home"]
-    assert ui["afterDown"].index("inbox") == ui["afterUp"].index("inbox") + 2
-    assert "mail" not in ui["afterMoveTo"][0] and ui["afterMoveTo"][1][-1] == "mail"
+    assert ui["cards"] == len(ui["defLabels"]) and ui["hasHandles"] and ui["statusAria"] == "polite"
+    assert ui["firstRows"][:2] == ["home", "today"]
+    assert ui["afterUp"][:2] == ["today", "home"]
+    assert ui["afterDown"].index("today") == ui["afterUp"].index("today") + 2
+    assert "mail" not in ui["afterMoveTo"][1] and ui["afterMoveTo"][0][-1] == "mail"
     assert ui["emptyFilled"] == ["notes"]
 
 

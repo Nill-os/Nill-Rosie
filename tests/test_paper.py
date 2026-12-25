@@ -2596,3 +2596,26 @@ def test_an_event_title_the_clean_up_cuts_short_of_a_code_is_still_checked_whole
         _gone(fr, "123 code")
         assert "standup" in json.dumps(fr).lower()
     print("PASS: a title whose cleaned text lost the digits of a code is hidden because the raw title is checked too")
+
+
+def test_multi_day_events_stay_on_their_middle_and_last_days(fakes, monkeypatch):
+    today = NOW.date()
+    day = lambda n: (today + dt.timedelta(days=n)).isoformat()
+    at = lambda n, h: dt.datetime.combine(today + dt.timedelta(days=n), dt.time(h), tzinfo=gcal.TZ).isoformat()
+
+    def ev(title, start, end, all_day):
+        return {"id": title, "title": title, "start": start, "end": end, "all_day": all_day, "location": "", "attendees": 0}
+    evs = [ev("Family visit", day(-2), day(1), True), ev("Fall retreat", at(-1, 9), at(0, 15), False),
+           ev("Road trip", day(2), day(5), True), ev("Trade show", at(2, 9), at(4, 16), False),
+           ev("Finished fair", day(-2), day(0), True), ev("Late movie", at(-1, 23), at(0, 1), False)]
+    monkeypatch.setattr(gcal, "list_events", lambda *a, **k: evs)
+    fr = _build(fakes)["data"]["front"]
+    agenda = {a["what"]: a["time"] for a in fr["agenda"]}
+    assert agenda["Family visit"] == "All day" and agenda["Fall retreat"] == "Until 3 PM"
+    assert "Finished fair" not in agenda and "Late movie" not in agenda and "Fall retreat at" not in fr["headline"]
+    week = {w["day"]: w["text"] for w in fr["week"]}
+    name = lambda n: f"{today + dt.timedelta(days=n):%A}".upper()
+    assert week[name(2)] == "Road trip; Trade show at 9."
+    assert week[name(3)] == "Road trip; Trade show."
+    assert week[name(4)] == "Road trip; Trade show until 4."
+    assert name(1) not in week and name(5) not in week

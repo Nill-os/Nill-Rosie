@@ -18,7 +18,7 @@ if [ "${1:-}" = "stop" ]; then
   exit 0
 fi
 
-if ! curl -s -m 2 "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 || [ -f "$OPS/stopped" ]; then
+if ! curl -sf -m 2 "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 || [ -f "$OPS/stopped" ]; then
   notify-send -i "$ICON" "Rosie" "Starting everything…" 2>/dev/null
   if ! "$OPS/power.sh" start >/tmp/rosie-start.log 2>&1; then
     notify-send -i "$ICON" "Rosie" "Rosie didn't start. Details: /tmp/rosie-start.log" 2>/dev/null

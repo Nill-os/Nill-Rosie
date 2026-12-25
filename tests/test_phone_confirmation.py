@@ -47,7 +47,14 @@ def test_sms_modes(fake_phone):
     assert phone.send_sms("Mom", "hi")["auto"] is True
 
 
+def test_a_call_waits_for_a_tap_by_default(fake_phone):
+    assert config.DEFAULTS["call_confirm"] == "ask"
+    q = phone.call("Mom")
+    assert q["auto"] is False and not fake_phone.did("call")
+
+
 def test_call_modes(fake_phone):
+    set_cfg(call_confirm="announce")
     q = phone.call("Mom")
     assert q["summary"] == "Calling Mom" and q["auto"] is True and not fake_phone.did("call")  # board #876 why-call-cancel-window
     set_cfg(call_confirm="ask")

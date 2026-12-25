@@ -16,3 +16,4 @@ android/app/src/main/assets/model-en-us/
 # local-only extras
 vendor/gi/
 .cgcignore
+gateway/target/

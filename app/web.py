@@ -1,3 +1,4 @@
+import codecs
 import html
 import re
 import time
@@ -8,9 +9,28 @@ import httpx
 UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) personal-assistant"}
 
 
+_HIDDEN = re.compile(r"(?i)<!--|<(script|style|noscript|svg|nav|footer|header)\b[^<>]*>")
+
+
+def _drop_hidden(h: str) -> str:
+    out, pos, unclosed = [], 0, set()
+    for m in _HIDDEN.finditer(h):
+        tag = (m.group(1) or "").lower()
+        if m.start() < pos or tag in unclosed:
+            continue
+        end = re.compile(rf"(?i)</{tag}\s*>" if tag else "-->").search(h, m.end())
+        if not end and tag not in ("", "script", "style"):
+            unclosed.add(tag)
+            continue
+        out.append(h[pos:m.start()])
+        pos = end.end() if end else len(h)
+    out.append(h[pos:])
+    return " ".join(out)
+
+
 def _text(h: str) -> str:
-    h = re.sub(r"(?is)<(script|style|noscript|svg|nav|footer|header)[^>]*>.*?</\1>", " ", h)
-    h = re.sub(r"(?s)<[^>]+>", " ", h)
+    h = _drop_hidden(h)
+    h = re.sub(r"<[^<>]+>", " ", h)
     return re.sub(r"\s+", " ", html.unescape(h)).strip()
 
 
@@ -70,37 +90,44 @@ def fetch_and_extract(url: str, question: str):
         return {"url": r["url"], "status": r["status"], "text": text[:12000], "note": "Extraction failed; returning page text."}
 
 
-# board #800 owner-scrapling-for-all-agents
-_scrapling_get = None
-
-
-def _fetcher():
-    if _scrapling_get is not None:
-        return _scrapling_get
-    import logging
-    from scrapling.fetchers import Fetcher
-    logging.getLogger("scrapling").setLevel(logging.WARNING)
-    return Fetcher.get
+PAGE_MAX_BYTES = 5_000_000
 
 
 def scrape(url: str, timeout: float = 20, max_hops: int = 5) -> dict:
-    # board #800 safety-redirect-hop-check
-    cur = str(url)
-    for _ in range(max_hops + 1):
-        prob = public_url_problem(cur)
-        if prob:
-            return {"error": prob, "url": cur}
+    r = get_public(str(url), max_bytes=PAGE_MAX_BYTES, accept=(), timeout=timeout, max_hops=max_hops, browser=True)
+    if "error" in r:
+        many = r["error"] == "Too many redirects."
+        return {"error": "That page sent me through too many redirects." if many else r["error"], "url": r["url"]}
+    try:
+        html = r["body"].decode(r["encoding"], "replace")
+    except LookupError:
+        html = r["body"].decode("utf-8", "replace")
+    return {"url": r["url"], "status": r["status"], "html": html}
+
+
+class PublicResponse:
+    def __init__(self, r: dict):
+        self.url, self.status_code, self.content = r["url"], r["status"], r.get("body", b"")
+        self.headers, self.encoding = {"content-type": r.get("content_type", "")}, r.get("encoding") or "utf-8"
+
+    @property
+    def text(self) -> str:
         try:
-            r = _fetcher()(cur, follow_redirects=False, timeout=timeout, retries=1)
-        except Exception as e:
-            return {"error": f"{type(e).__name__}: {e}"}
-        loc = {str(k).lower(): v for k, v in dict(r.headers or {}).items()}.get("location")
-        if r.status in (301, 302, 303, 307, 308) and loc:
-            cur = urllib.parse.urljoin(cur, loc)
-            continue
-        body = r.body if isinstance(r.body, bytes) else str(r.body or "").encode()
-        return {"url": cur, "status": r.status, "html": body.decode(r.encoding or "utf-8", "replace")}
-    return {"error": "That page sent me through too many redirects.", "url": cur}
+            return self.content.decode(self.encoding, "replace")
+        except LookupError:
+            return self.content.decode("utf-8", "replace")
+
+
+class PublicClient:
+    def __init__(self, max_bytes: int):
+        self.max_bytes = max_bytes
+
+    def get(self, url, headers=None, timeout: float = 20, follow_redirects: bool = True) -> PublicResponse:
+        r = get_public(str(url), max_bytes=self.max_bytes, accept=(), timeout=timeout, headers=headers,
+                       max_hops=5 if follow_redirects else 0)
+        if "error" in r:
+            raise RuntimeError(r["error"])
+        return PublicResponse(r)
 
 
 PUBLIC_PORTS = (80, 443)
@@ -115,10 +142,37 @@ def _resolve(host: str) -> list:
         return []
 
 
+HOST_OK = re.compile(r"[a-z0-9._-]{1,253}")
+
+
+def plain_url(url: str) -> str:
+    # board #4490 why-release-security
+    import ipaddress
+    import idna
+    p = urllib.parse.urlsplit(str(url).strip())
+    port, host = p.port, p.hostname or ""
+    if not host or p.username or p.password:
+        return str(url).strip()
+    if "%" in host:
+        raise ValueError("bad site name")
+    if ":" in host:
+        host = f"[{ipaddress.IPv6Address(host)}]"
+    else:
+        if not host.isascii():
+            try:
+                host = idna.encode(host, uts46=True).decode("ascii")
+            except idna.IDNAError as e:
+                raise ValueError("bad site name") from e
+        host = host.strip(".").lower()
+        if not HOST_OK.fullmatch(host):
+            raise ValueError("bad site name")
+    return urllib.parse.urlunsplit((p.scheme, host + (f":{port}" if port is not None else ""), p.path, p.query, p.fragment))
+
+
 def _check_public(url: str) -> tuple[str | None, list]:
     import ipaddress
     try:
-        p = urllib.parse.urlsplit(str(url))
+        p = urllib.parse.urlsplit(plain_url(url))
         port = p.port
     except ValueError:
         return "That is not a valid web address.", []
@@ -175,8 +229,6 @@ class _BrowserHop:
     def __enter__(self):
         self.r = self.s.get(self.url, stream=True, timeout=self.timeout)
         self.status_code, self.headers = self.r.status_code, self.r.headers
-        m = re.search(r"charset=([\w.-]+)", self.headers.get("content-type") or "", re.I)
-        self.encoding = m.group(1) if m else None
         return self
 
     def iter_bytes(self):
@@ -188,6 +240,22 @@ class _BrowserHop:
         self.s.close()
 
 
+def _charset(content_type: str, body: bytes) -> str:
+    header = re.search(r"charset=[\"']?([\w.:-]+)", content_type or "", re.I)
+    meta = re.search(rb"<meta[^<>]{0,300}?charset\s*=\s*[\"']?\s*([\w.:-]+)", body[:4096], re.I)
+    inside = meta.group(1).decode("ascii", "replace") if meta else ""
+    if inside.lower().startswith(("utf-16", "utf-32")):
+        inside = "utf-8"
+    for name in (header.group(1) if header else "", inside):
+        try:
+            codec = codecs.lookup(name)
+        except (LookupError, ValueError):
+            continue
+        if getattr(codec, "_is_text_encoding", True):
+            return codec.name
+    return "utf-8"
+
+
 def get_public(url: str, *, max_bytes: int, accept: tuple = ("text/html", "application/xhtml+xml"), timeout: float = 15,
                headers: dict | None = None, stop=None, max_hops: int = 5, check=None, browser: bool = False) -> dict:
     import http.cookiejar
@@ -197,6 +265,7 @@ def get_public(url: str, *, max_bytes: int, accept: tuple = ("text/html", "appli
         c.cookies.jar.set_policy(http.cookiejar.DefaultCookiePolicy(allowed_domains=[]))
         for _ in range(max_hops + 1):
             prob, ips = _check_public(cur)
+            cur = cur if prob else plain_url(cur)
             prob = prob or (check(cur) if check else None)
             if prob:
                 return {"error": prob, "url": cur, "blocked": True}
@@ -226,7 +295,7 @@ def get_public(url: str, *, max_bytes: int, accept: tuple = ("text/html", "appli
                         buf += chunk
                         if len(buf) > max_bytes:
                             return {"error": "Too big.", "url": cur, "status": r.status_code, "content_type": ctype}
-                    return {"url": cur, "status": r.status_code, "content_type": ctype, "body": bytes(buf), "encoding": r.encoding or "utf-8"}
+                    return {"url": cur, "status": r.status_code, "content_type": ctype, "body": bytes(buf), "encoding": _charset(r.headers.get("content-type", ""), bytes(buf))}
             except httpx.HTTPError as e:
                 return {"error": f"{type(e).__name__}: {e}"[:200], "url": cur}
             except Exception as e:
@@ -239,10 +308,14 @@ def get_public(url: str, *, max_bytes: int, accept: tuple = ("text/html", "appli
 def web_search(query: str):
     try:
         r = httpx.post("https://html.duckduckgo.com/html/", data={"q": query}, headers=UA, timeout=20)
+        if r.status_code in (202, 403, 429, 503) or "anomaly-modal" in r.text:
+            return {"error": "The search site turned away the request (bot check or rate limit). Try again later.", "blocked": True}
         out = []
         for m in re.finditer(r'(?s)class="result__a" href="([^"]+)"[^>]*>(.*?)</a>.*?class="result__snippet"[^>]*>(.*?)</a>', r.text):
             u = m.group(1)
             q = urllib.parse.parse_qs(urllib.parse.urlparse(u).query).get("uddg")
+            if "duckduckgo.com/y.js" in u:
+                continue
             out.append({"title": _text(m.group(2)), "url": q[0] if q else u, "snippet": _text(m.group(3))})
             if len(out) >= 5:
                 break
@@ -293,7 +366,8 @@ def _iter_ld(node):
 
 def parse_recipe(page_html: str, url: str = "") -> dict | None:
     import json
-    for m in re.finditer(r'(?is)<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', page_html):
+    closed = page_html[:page_html.lower().rfind("</script>") + 9]
+    for m in re.finditer(r'(?is)<script[^<>]+type=["\']application/ld\+json["\'][^<>]*>(.*?)</script>', closed):
         try:
             data = json.loads(m.group(1).strip())
         except ValueError:

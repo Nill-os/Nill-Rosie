@@ -50,12 +50,12 @@ NAME=""
 import sys
 sys.path.insert(0, "app")
 import config
-cfg = config.load()
-cfg["chat_model"] = sys.argv[1]
-if sys.argv[2].strip():
-    cfg["owner_name"] = sys.argv[2].strip()[:40]
-cfg.setdefault("brain", "agent_zero")
-config.save(cfg)
+def change(cfg):
+    cfg["chat_model"] = sys.argv[1]
+    if sys.argv[2].strip():
+        cfg["owner_name"] = sys.argv[2].strip()[:40]
+    cfg.setdefault("brain", "agent_zero")
+config.update(change)
 print("   saved")
 PY
 

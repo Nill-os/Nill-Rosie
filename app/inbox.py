@@ -8,6 +8,7 @@ from pathlib import Path
 import config
 import gcal
 import pc_tools
+import when
 
 DB = Path(__file__).resolve().parent.parent / "data" / "inbox.db"
 
@@ -93,84 +94,8 @@ def clear_read():
         c.execute("DELETE FROM items WHERE read=1")
 
 
-_NUM = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
-        "fifteen": 15, "twenty": 20, "thirty": 30, "forty five": 45, "half an": 0.5, "half a": 0.5}
-_DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
-_PARTS = {"morning": (9, 0), "noon": (12, 0), "afternoon": (15, 0), "evening": (18, 0), "tonight": (20, 0), "night": (20, 0), "midnight": (0, 0)}
-
-
 def parse_when(text: str, now: dt.datetime | None = None) -> dt.datetime:
-    now = (now or _now()).replace(second=0, microsecond=0)
-    s = " ".join(text.lower().replace(",", " ").split())
-    if not s:
-        raise ValueError("I need a time, like 'in 20 minutes' or 'at 3pm'.")
-    if re.search(r"\b(yesterday|ago|last (?:night|week|month)|last (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b", s):
-        raise ValueError("That time is in the past. When should I remind you?")
-    m = re.fullmatch(r"(\d{4}-\d{2}-\d{2})[t ](\d{1,2}):(\d{2})(?::\d{2})?", s)
-    if m:
-        d = dt.datetime.fromisoformat(f"{m.group(1)}T{int(m.group(2)):02d}:{m.group(3)}").replace(tzinfo=now.tzinfo)
-        if d <= now:
-            raise ValueError("That time has already passed.")
-        return d
-    m = re.search(r"\bin (?:about |around )?(\d+(?:\.\d+)?|half an?|a|an|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|forty five) ?(seconds?|secs?|minutes?|mins?|hours?|hrs?|days?)\b", s)
-    if m:
-        n = float(m.group(1)) if re.match(r"^\d", m.group(1)) else _NUM[m.group(1)]
-        unit = m.group(2)
-        mins = n * (1 if unit.startswith(("min", "sec")) else 60 if unit.startswith(("h")) else 1440) / (60 if unit.startswith("sec") else 1)
-        d = now + dt.timedelta(minutes=max(1, round(mins)))
-        return d
-    import workflows
-    base_day, day_given = now.date(), False
-    md = workflows.parse_month_day(s, now.date())
-    if md:
-        base_day, day_given = md, True
-    elif "tomorrow" in s:
-        base_day, day_given = now.date() + dt.timedelta(days=1), True
-    if not md and "tomorrow" not in s:
-        for i, name in enumerate(_DAYS):
-            if re.search(rf"\b{name}\b", s):
-                base_day, day_given = now.date() + dt.timedelta(days=(i - now.weekday()) % 7 or 7), True
-                break
-    hh = mm = None
-    t = re.search(r"\b(?:at )?(\d{1,2})(?::(\d{2}))? ?(am|pm|a\.m\.|p\.m\.)\b", s) or re.search(r"\bat (\d{1,2})(?::(\d{2}))?\b(?! ?(?:minutes?|mins?|hours?))", s) \
-        or re.search(r"\b([01]?\d|2[0-3]):([0-5]\d)\b", s)
-    if t:
-        h, mi = int(t.group(1)), int(t.group(2) or 0)
-        ap = t.group(3) if t.lastindex and t.lastindex >= 3 else None
-        if h > 23 or mi > 59:
-            raise ValueError("That doesn't look like a valid time.")
-        if ap:
-            if not 1 <= h <= 12:
-                raise ValueError("With am/pm the hour must be 1 to 12.")
-            h = h % 12 + (12 if ap.startswith("p") else 0)
-            hh, mm = h, mi
-        elif h >= 13 or h == 0 or ":" in t.group(0) and h > 12:
-            hh, mm = h, mi
-        else:  # board #735 why-bare-hour-waking
-            cands = []
-            for add_days in (0, 1):
-                day = base_day + dt.timedelta(days=add_days)
-                for hour in (h % 12, h % 12 + 12):
-                    cands.append(dt.datetime.combine(day, dt.time(hour, mi), tzinfo=now.tzinfo))
-            fut = [c for c in cands if c > now and c.hour >= 7]
-            if not fut:
-                raise ValueError("I couldn't work out that time. Try 'at 3pm' or 'tomorrow at 9am'.")
-            return fut[0]
-    else:
-        for word, (ph, pm) in _PARTS.items():
-            if re.search(rf"\b{word}\b", s):
-                hh, mm = ph, pm
-                if word in ("tonight", "night", "midnight") and not day_given:
-                    pass
-                break
-    if hh is None:
-        raise ValueError("I couldn't tell what time you mean. Try 'in 20 minutes', 'at 3pm' or 'tomorrow at 9am'.")
-    d = dt.datetime.combine(base_day, dt.time(hh, mm), tzinfo=now.tzinfo)
-    if d <= now:
-        if day_given:
-            raise ValueError("That time has already passed.")
-        d += dt.timedelta(days=1)
-    return d
+    return when.moment(text, now or _now())
 
 
 def add_reminder(text: str, when: str):

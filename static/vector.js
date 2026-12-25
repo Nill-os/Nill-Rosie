@@ -18,7 +18,7 @@ VIEWS.vector = async () => {
     if (!here()) { clearInterval(vecTimer); return; }
     if (typing()) return;  // board #828 why-skip-redraw-while-typing
     let d;
-    try { d = await J('/api/vector'); } catch (e) { show(h('div', { class: 'err' }, e.message)); return; }
+    try { d = await J('/api/vector'); } catch (e) { show(errorState(e, route)); return; }
     const bot = d.robots[0];
     const status = h('div', { class: 'card' }, h('h3', {}, 'Rosie is his brain'),
       h('div', { class: 'seg', style: 'margin-bottom:10px' },

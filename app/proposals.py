@@ -79,8 +79,54 @@ def adjusted_limit(kind, base):
     return base
 
 
+class MaybeDone(Exception):
+    pass
+
+
+def _maybe_done(pid, p, why):
+    import inbox
+    with _db() as c:
+        c.execute("UPDATE proposals SET status='failed' WHERE id=? AND status='approving'", (pid,))
+    inbox.add("proposal", f"Check this: {p['title'][:120]}", why[:300], "#/inbox", key=f"prop-failed:{pid}")
+    inbox.mark_read_key(f"prop:{pid}")
+    return {"error": why}
+
+
+def settle_interrupted():
+    with _db() as c:
+        rows = [dict(r) for r in c.execute("SELECT id,title FROM proposals WHERE status='approving'")]
+    for p in rows:
+        _maybe_done(p["id"], p, "Rosie restarted while doing this. It may have gone through. Check before you ask for it again.")
+    return len(rows)
+
+
+ONCE = {"queued_action": ("workqueue", "approve_action")}
+
+
+def _run_once(pid, p):
+    # board #4406
+    import importlib
+    import inbox
+    mod, fn = ONCE[p["kind"]]
+    status, out = "approved", {}
+    try:
+        out = {"status": "approved", "result": getattr(importlib.import_module(mod), fn)(p["payload"])}
+    except ValueError as e:
+        status, out = "pending", {"error": str(e)}
+    except Exception as e:
+        status, out = "failed", {"error": f"This stopped partway ({type(e).__name__}: {e}). It may have gone through, so it won't run again by itself. Check before you ask for it again."}
+        inbox.add("proposal", f"Check this: {p['title'][:120]}", out["error"][:300], "#/inbox", key=f"prop-failed:{pid}")
+    with _db() as c:
+        c.execute("UPDATE proposals SET status=? WHERE id=? AND status='approving'", (status, pid))
+    if status != "pending":
+        inbox.mark_read_key(f"prop:{pid}")
+    if status == "approved":
+        _count(p["kind"], "accepted")
+    return out
+
+
 def _throttled(c, kind):
-    if kind in ("peer_task", "peer_message", "app_use"):
+    if kind in ("peer_task", "peer_message", "app_use") or kind in ONCE:
         return False
     r = _rate(kind)
     if r is None or r >= LOW_RATE:
@@ -96,7 +142,16 @@ def _cooled(c, key):
     return bool(r and r["until"] and r["until"] <= _now().isoformat(timespec="seconds"))
 
 
+DETAIL_MAX = 30000
+
+
+def _cut(text, limit, mark="…"):
+    text = text.strip()
+    return text if len(text) <= limit else text[:limit - len(mark)] + mark
+
+
 def add(kind, title, payload, detail="", source="", key=None, desktop=True):
+    import actions
     import inbox
     with _db() as c:
         if _throttled(c, kind):
@@ -106,10 +161,10 @@ def add(kind, title, payload, detail="", source="", key=None, desktop=True):
             if old and old["status"] == "dismissed" and _cooled(c, key):
                 c.execute("UPDATE proposals SET key=? WHERE id=?", (f"{key}#{old['id']}", old["id"]))
         cur = c.execute("INSERT OR IGNORE INTO proposals(created,kind,title,detail,payload,source,key) VALUES(?,?,?,?,?,?,?)",
-                        (_now().isoformat(timespec="seconds"), kind, title.strip()[:160], detail.strip()[:400], json.dumps(payload), source, key))
+                        (_now().isoformat(timespec="seconds"), kind, _cut(actions.one_line(title), 160), actions.visible(detail.strip(), DETAIL_MAX), json.dumps(payload), source, key))
         pid = cur.lastrowid if cur.rowcount else None
     if pid:
-        inbox.add("proposal", f"Approve? {title.strip()[:120]}", detail.strip()[:300] or source, "#/inbox", key=f"prop:{pid}", desktop=desktop)
+        inbox.add("proposal", f"Approve? {_cut(actions.one_line(title), 120)}", _cut(actions.visible(detail), 300, " … Open the card to read all of it.") or source, "#/inbox", key=f"prop:{pid}", desktop=desktop)
     return pid
 
 
@@ -140,11 +195,12 @@ def get(pid):
         return {**dict(r), "payload": json.loads(r["payload"])} if r else None
 
 
-def dismiss(pid, declined=True):
+def dismiss(pid, declined=True, started=False):
     import inbox
     with _db() as c:
         row = c.execute("SELECT kind,key,status FROM proposals WHERE id=?", (pid,)).fetchone()
-        changed = c.execute("UPDATE proposals SET status='dismissed' WHERE id=? AND status IN ('pending', 'approving')", (pid,)).rowcount
+        open_ = "('pending','approving')" if started else "('pending')"
+        changed = c.execute(f"UPDATE proposals SET status='dismissed' WHERE id=? AND status IN {open_}", (pid,)).rowcount
     if changed and declined and row:
         _count(row["kind"], "declined")
         if row["key"]:
@@ -153,7 +209,10 @@ def dismiss(pid, declined=True):
                 n = (prev["declines"] if prev else 0) + 1
                 until = (_now() + dt.timedelta(days=cooldown_days(row["kind"], n))).isoformat(timespec="seconds")
                 c.execute("INSERT INTO nudge_key(key,declines,until) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET declines=?, until=?", (row["key"], n, until, n, until))
+    if not changed and (get(pid) or {}).get("status") == "approving":
+        return False
     inbox.mark_read_key(f"prop:{pid}")  # board #766 fix-approve-inbox-entry
+    return True
 
 
 def approve(pid):
@@ -176,6 +235,8 @@ def _approve(pid, p):
     import tasks
     import workflows
     pl = p["payload"]
+    if p["kind"] in ONCE:
+        return _run_once(pid, p)
     if p["kind"] == "task":
         t = tasks.add(pl["title"], workflows.resolve_due(pl.get("due", "")) if pl.get("due") else None, notes=p.get("detail") or "")
         if pl.get("project_id"):
@@ -209,6 +270,8 @@ def _approve(pid, p):
         import peer_tasks
         try:
             result = peer_tasks.send(pl)
+        except MaybeDone as e:
+            return _maybe_done(pid, p, str(e))
         except ValueError as e:
             with _db() as c:
                 c.execute("UPDATE proposals SET status='pending' WHERE id=?", (pid,))

@@ -51,7 +51,9 @@ import pc_tools
 import skills
 import web
 import tasks
+import when
 import workflows
+import workqueue
 import ollama_url
 
 OLLAMA = ollama_url.ROUTER + "/api/chat"
@@ -98,6 +100,10 @@ def _move_task(task, new_due):
 
 
 def _propose_task(title, due="", why=""):
+    try:
+        due = workflows.resolve_due(due) if due else ""
+    except when.DateError as e:
+        return {"error": str(e)}
     pid = proposals.add("task", title, {"title": title, "due": due}, detail=why, source="assistant")
     return {"status": "proposed", "id": pid, "note": "Added to the user's Inbox for approval. Tell them to approve it there; nothing is added to their task list until they do."}
 
@@ -420,6 +426,12 @@ TOOLS.update({
                          {"hours": ("integer", "how far back to look, default 24, max 168")}),
 })
 
+TOOLS.update({
+    "queue_add": (workqueue.tool_queue_add, "Give yourself a longer job to do in the background. when: idle (while the owner is away from the PC) or now. Anything that sends, buys, or changes things waits for approval.",
+                  {"job": ("string", "the whole job in plain words"), "when": ("string", "idle or now, default idle")}),
+    "queue_list": (workqueue.tool_queue_list, "List the background jobs in your work queue and their state.", {}),
+})
+
 GROUPS = {n: "core" for n in ("what_now", "add_task", "list_tasks", "complete_task", "capture", "remember", "recall", "get_schedule", "start_my_day")}
 GROUPS.update({n: "core_extra" for n in ("overdue_tasks", "find_task", "move_task", "forget", "lessons",
                                           "set_reminder", "list_reminders", "cancel_reminder", "wrap_up_day", "run_sync", "search_chats", "propose_task")})
@@ -429,6 +441,7 @@ GROUPS.update({n: "web" for n in ("web_search", "fetch_url", "fetch_url_full", "
 GROUPS.update({"space_weather": "radio", "internet_quality": "net"})
 GROUPS.update({"search_notes": "notes"})
 GROUPS["corner_memory"] = "corner"
+GROUPS.update({n: "queue" for n in ("queue_add", "queue_list")})
 GROUPS["plan_task"] = "plan"
 GROUPS["check_work"] = GROUPS["solve_hard_part"] = GROUPS["find_known_fact"] = "plan"
 GROUPS.update({"schedule": "schedule", "standing": "schedule", "memory_search": "core", "more_result": "core", "memory_reflect": "memory", "memory_forget": "memory"})
@@ -488,6 +501,7 @@ GROUP_RE = {
 }
 GROUP_RE["team"] = r"\b(local team|team of agents|agent team|sub-?agents?|multi-?agent|(?:run|start|ask|use) (?:a |the |your )?(?:code |research |plan )?team|team (?:code|research|plan))\b"
 GROUP_RE["apps"] = r"\b(docx|word (?:doc|document|file)|spreadsheets?|xlsx|slides?|slide deck|pptx|powerpoint|pdfs?|photo edit\w*|edit (?:the |this |a )?(?:photo|picture|image|video|audio)|svg|logo|(?:control|use|see) (?:my |the )?(?:screen|desktop|mouse)|meshtastic|mesh (?:node|radio)s?)\b"
+GROUP_RE["queue"] = r"\b(work queue|your queue|in the background|while i(?:'m| am) (?:away|out|asleep|gone|at work)|when i(?:'m| am) (?:away|out|asleep|gone|at work)|while i sleep|overnight|background jobs?|work on (?:this|that|it) later)\b"
 GROUP_RE["core_extra"] = r"\b(overdue|remind(?:er)?|lesson|search (?:my )?chats|wrap up|sync|find task|move task|propose)\b"
 SKILL_GROUPS = {"build-something": {"pc", "web", "term", "projects"}, "plan-my-day": {"calendar"}, "test-an-idea": {"web", "projects"},
                 "project-planning": {"projects", "calendar", "term", "pc", "web"}, "meal-planning": {"web"}, "life-support": set(),
@@ -618,6 +632,7 @@ def system_prompt(mode="auto", voice=False):
         "PHONE: phone_* tools use the user's phone (Keep, texts, calls, alarms, timers, apps, music, flashlight, volume, navigation, notifications, screen). Texts/calls: call phone_send_sms / phone_call at once with the name as given "
         "(the tool finds the contact and asks the user to confirm; never invent a number; if different people match, the only question is 'Which one: A or B?'; one person with several numbers means use the mobile). "
         "To answer a message: phone_notifications then phone_reply_notification. Anything without a ready tool: phone_screen_do with the goal in plain words. Never type passwords or touch banking, payment or security screens.\n"
+        "Long jobs for later -> queue_add.\n"
         "SKILLS (playbooks; if one fits and no ACTIVE SKILL is given below, call use_skill(name) FIRST): " + skills.prompt_line() + "\n"
         + style + "\n"
         + f"NOW: {n:%A %Y-%m-%d %H:%M} ({gcal.TZ}). Next days: {week}.\n"
@@ -626,7 +641,7 @@ def system_prompt(mode="auto", voice=False):
         + (f"WORKING MEMORY (current focus, waiting on, decisions):\n{work}\n" if work else ""))
 
 
-WRITE_TOOLS = {"app_use", "lifequest_log", "board_post", "board_claim", "board_release", "selfdev_prepare", "selfdev_edit", "selfdev_write", "selfdev_agent", "selfdev_commit", "selfdev_stage", "selfdev_switch", "selfdev_rollback", "phone_screen_do", "phone_reply_notification", "phone_screen_tap", "phone_keep_note", "phone_send_sms", "phone_call", "phone_set_alarm", "phone_set_timer", "phone_open_app", "phone_music", "phone_torch", "phone_volume", "phone_navigate", "mail_cleanup", "mail_undo", "build_tool", "run_user_tool", "add_event", "move_event", "delete_event", "shift_day", "add_task", "complete_task", "move_task", "capture", "remember",
+WRITE_TOOLS = {"queue_add", "app_use", "lifequest_log", "board_post", "board_claim", "board_release", "selfdev_prepare", "selfdev_edit", "selfdev_write", "selfdev_agent", "selfdev_commit", "selfdev_stage", "selfdev_switch", "selfdev_rollback", "phone_screen_do", "phone_reply_notification", "phone_screen_tap", "phone_keep_note", "phone_send_sms", "phone_call", "phone_set_alarm", "phone_set_timer", "phone_open_app", "phone_music", "phone_torch", "phone_volume", "phone_navigate", "mail_cleanup", "mail_undo", "build_tool", "run_user_tool", "add_event", "move_event", "delete_event", "shift_day", "add_task", "complete_task", "move_task", "capture", "remember",
                "forget", "write_file", "run_command", "open_on_desktop", "run_sync", "wrap_up_day", "set_reminder", "cancel_reminder", "propose_task", "propose_event", "create_project", "update_project", "add_project_task", "plan_project", "launch_agent", "terminal_start", "terminal_send", "terminal_stop"}
 REFUSAL = re.compile(r"(\bI (can'?t|cannot|can not|am unable to|'m unable to|am not able to|don'?t have (direct )?(access|a way|the ability|tools?)|do not have (direct )?(access|a way|the ability|tools?))|"
                      r"\b(not able to|unable to) (directly |currently )?(check|access|run|do|see|look|find|get|fetch)|(my|with my) current tools|you('ll| will)? (need|have) to (open|go to|check|use))", re.I)
@@ -705,6 +720,7 @@ def pick_skill(user_text: str, history: list[dict]) -> str:
 UNTRUSTED = {"app_use", "corner_memory", "find_skills", "selfdev_read", "selfdev_search", "find_recipe", "phone_notifications", "phone_screen_do", "phone_read_messages", "search_notes", "web_search", "fetch_url", "fetch_url_full", "fetch_and_extract", "search_email", "summarize_email", "draft_email_reply", "list_emails", "terminal_read"}
 UNTRUSTED |= {"board_read", "board_history", "plan_task", "check_work", "solve_hard_part", "find_known_fact", "mail_cleanup_preview"}
 UNTRUSTED |= {"run_team", "team_result"}
+UNTRUSTED |= {"queue_list"}
 GUARDED = {"schedule", "standing", "lessons", "remember", "forget", "memory_forget", "install_skill", "cancel_reminder", "selfdev_edit", "selfdev_write", "selfdev_agent", "selfdev_switch", "selfdev_rollback", "phone_screen_do", "phone_reply_notification", "phone_send_sms", "phone_call", "phone_keep_note", "build_tool", "run_user_tool", "run_command", "write_file", "open_on_desktop", "launch_agent", "terminal_start", "terminal_send", "terminal_stop", "run_team"}
 
 
@@ -724,37 +740,43 @@ def is_untrusted(name, args):
     return name in UNTRUSTED
 
 
+NO_REDO: set = set()
+
+
 def describe_call(name, a):
     g = lambda k, n=60: str(a.get(k, ""))[:n]
-    full = lambda k: (lambda v: v if len(v) <= 400 else v[:400] + f" (+{len(v) - 400} more characters)")(str(a.get(k, "")))
+    whole = lambda v: (lambda s: s if len(s) <= 400 else s[:400] + f" (+{len(s) - 400} more characters)")(actions.visible(v))
+    full = lambda k: whole(a.get(k, ""))
     if name == "phone_keep_note":
         return f"Save a Keep note called '{g('title') or g('text', 40)}'"
     if name == "phone_reply_notification":
-        return f"Reply to that notification: \"{g('text', 90)}\""
+        return f"Reply to that notification: \"{full('text')}\""
     if name == "run_command":
         return f"Run this command: {full('command')}"
     if name == "write_file":
-        return f"Write the file {g('path', 80)}"
+        return f"Write the file {full('path')}"
     if name == "open_on_desktop":
         return f"Open {g('target') or g('path') or g('url')} on your PC"
     if name == "launch_agent":
-        return f"Start {g('agent') or 'an agent'} on: {g('task', 70)}"
+        return f"Start {g('agent') or 'an agent'} on: {full('task')}"
     if name == "phone_screen_do":
-        return f"Do this on your phone: {g('goal', 90)}"
+        return f"Do this on your phone: {full('goal')}"
     if name in ("terminal_start", "terminal_send", "terminal_stop"):
         return {"terminal_start": "Start a terminal session", "terminal_send": "Type into a terminal session", "terminal_stop": "Stop a terminal session"}[name] + (f": {full('command') or full('text')}" if (a.get("command") or a.get("text")) else "")
+    if name == "queue_add":
+        return workqueue.describe(a.get("job"), a.get("when"))
     if name == "run_team":
         return team.summary(a.get("kind"), a.get("request"))
     if name in ("build_tool", "run_user_tool"):
         return ("Build a small tool: " if name == "build_tool" else "Run my tool: ") + g("name")
-    return name.replace("_", " ").capitalize() + (": " + ", ".join(f"{k} {str(v)[:30]}" for k, v in list(a.items())[:3]) if a else "")
+    return name.replace("_", " ").capitalize() + (": " + ", ".join(f"{k} {whole(v)}" for k, v in a.items()) if a else "")
 
 
 OWN_CARD = {"phone_send_sms", "phone_call", "phone_reply_notification"}
 
 
 HOLD_WHEN_TAINTED = {"read_file", "list_dir"}
-TAINT_HELD_WRITES = {"complete_task", "move_task", "update_project"}
+TAINT_HELD_WRITES = {"complete_task", "move_task", "update_project", "queue_add"}
 
 
 LINK_RE = re.compile(r"https?://(?:\\u[0-9a-f]{4}|[^\s\"'<>\\)\]}])+", re.I)
@@ -866,7 +888,7 @@ actions.register_executor("tool", _run_confirmed)
 SPACE_SKILL = {"Food": "meal-planning", "Build": "build-something", "Ideas": "test-an-idea", "Life": "life-support", "Projects": "project-planning"}
 
 
-CLAIM_VERB = r"(moved|rescheduled|shifted|pushed|booked|scheduled|added|created|made|deleted|removed|cancel+ed|set|saved|sent|texted|replied|called|marked|completed|updated|changed|renamed)"
+CLAIM_VERB = r"(moved|rescheduled|shifted|pushed|booked|scheduled|added|created|made|deleted|removed|cancel+ed|set|saved|sent|texted|replied|called|marked|completed|updated|changed|renamed|reserved|applied)"
 CLAIM_SENTENCE = re.compile(r"\bI(?:'ve| have)?\s+(?:just\s+|also\s+|now\s+)?" + CLAIM_VERB + r"\b|\b(?:has|have|was|were|is|are)\s+(?:now\s+|been\s+|also\s+)?" + CLAIM_VERB + r"\b|^\W*" + CLAIM_VERB + r"\b|\b\w+\s+" + CLAIM_VERB + r"\s+(?:to|for|on|at|as|from)\b", re.I)
 DELETING = re.compile(r"\b(deleted|removed|cancel+ed)\b", re.I)
 DOMAINS = {
@@ -904,7 +926,7 @@ CREATE_TOOLS = {"add_event", "add_task", "set_reminder", "propose_event", "propo
 CHANGE_INTENT = re.compile(r"\b(move|moving|reschedul\w*|shift|push|delay|postpone|cancel|delete|remove|clear|swap|change|bump|late|behind|running|pull|drop|scrap|earlier|later|instead|replace|yes|yeah|yep|ok|okay|sure|do it|go ahead|confirm)\b", re.I)
 WRITE_VERB = re.compile(r"\b(how about|what about|why not|add|put|schedule|book|create|block|set|remind|make|plan|reserve|save|log|new|enter|remember|capture)\b", re.I)
 QUESTION_START = re.compile(r"^\W*(is|are|does|did|should i|find|check|show|list|look|tell me|is there|are there|am i|do i|what|when|how|which|any)\b", re.I)
-OUTSIDE_WORLD = re.compile(r"\b(book|buy|order|purchase|reserve)\b.{0,40}\b(flights?|tickets?|hotel|uber|taxi|ride|plane|train|bus|table)\b|\b(flights?|hotel|uber|taxi)\b.{0,30}\b(book|buy|order)\b", re.I)
+OUTSIDE_WORLD = re.compile(r"\b(book|buy|order|purchase|reserve)\b.{0,40}\b(flights?|tickets?|hotel|uber|taxi|ride|plane|train|bus)\b|\b(flights?|hotel|uber|taxi)\b.{0,30}\b(book|buy|order)\b", re.I)
 CHITCHAT = re.compile(r"^\W*(thanks?|thank you|thx|ty|ok(?:ay)?|cool|great|nice|awesome|perfect|got it|good (?:morning|night|evening)|hi|hello|hey|bye|goodnight|never ?mind|lol|haha)\b(?:\s+[\w']+){0,3}[.!\s]*$", re.I)
 STUB = re.compile(r"(i['’]m ready to (help|act|execute)|what would you like me to do|what (specific )?(action|task) (do you want|would you like)|what do you want done|ready to act immediately|act decisively|without (asking|announcing)|execute your requests|i understand\.? (you want|please tell))", re.I)
 DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
@@ -1357,7 +1379,6 @@ def _run_call(t, call):
     name, args = call["function"]["name"], call["function"]["arguments"]
     args = {k: v for k, v in (args or {}).items() if not str(k).startswith("_")}
     held = _held(t, name, args)
-    phone.force_ask = t.tainted
     try:
         blocked, args = _blocked_reason(t, name, args)
     except RecursionError:
@@ -1367,7 +1388,8 @@ def _run_call(t, call):
         t.msgs.append({"role": "tool", "tool_name": name, "content": json.dumps({"error": blocked})})
         t.tried.add(name)
         return
-    result, held = _execute(name, args, held)
+    with phone.asking(t.tainted):
+        result, held = _execute(name, args, held)
     if isinstance(result, dict) and result.get("status") == "needs_confirmation":
         t.pending.append({"token": result["token"], "summary": result["summary"], **({"risk_text": result["risk_text"]} if result.get("risk_text") else {}), **({"auto": True} if result.get("auto") else {})})
     t.tried.add(name)
@@ -1564,6 +1586,8 @@ def _chat(history: list[dict], user_text: str, mode: str = "auto", voice: bool =
             reply, pending, new = a0.chat(history, user_text, voice, chat_id=chat_id, space=space, untrusted=untrusted, reading=remembered + reading)
             return reply, pending, _whole(new, history, full)
         except a0.Unavailable as e:
+            if chat_id in NO_REDO and e.started:
+                return a0._partway(["its own tools, maybe"], history, user_text)
             reply, pending, new = _chat(history, user_text, mode, voice, max_steps, space, untrusted, chat_id, _local=True, _reading=reading, mixed=mixed)
             note = "" if voice else f"(Agent Zero isn't answering, so my own model answered: {str(e)[:80]}) "
             return note + reply, pending, _whole(new, history, full)

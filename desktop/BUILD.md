@@ -43,3 +43,11 @@ cargo tauri build
 ```
 
 Output goes to `target/release/bundle/`.
+
+## What the app does
+
+- Shows a waiting screen until the server answers, then opens Rosie.
+- Keeps Rosie's own host in the window. Other web addresses open in your browser.
+- Has a tray menu: Open Rosie, Today, Talk, Calls, Work queue, Reload, and Quit.
+- Runs once. Starting it again brings the open window to the front.
+- Remembers the window size.

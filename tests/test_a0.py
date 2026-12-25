@@ -1183,3 +1183,12 @@ def test_read_links_leaves_assistant_and_tool_text_uncapped(monkeypatch):
     assert "https://late.example/x" in out
     assert max(seen) > a0.OWNER_TEXT_MAX
     print("PASS: read_links leaves assistant and tool text uncapped")
+
+
+def test_an_unreadable_date_goes_back_to_agent_zero_and_nothing_waits(monkeypatch):
+    import proposals
+    before = proposals.list_()
+    out = json.loads(a0_mcp.run("propose_task", {"title": "Pay rent", "due": "the blorp of never"}))
+    assert "error" in out and "blorp" in out["error"]
+    assert "error" in json.loads(a0_mcp.run("list_tasks", {"day": "the blorp of never"}))
+    assert proposals.list_() == before

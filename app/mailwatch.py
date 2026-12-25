@@ -10,8 +10,11 @@ from email.utils import parseaddr
 from pathlib import Path
 
 import config
+import gcal
 import gmail
 import inbox
+import llm_lease
+import when as dates
 import paper_privacy
 import proposals
 import standing
@@ -37,6 +40,7 @@ def _db():
                  snippet TEXT, importance TEXT, needs_reply INTEGER DEFAULT 0, reason TEXT, summary TEXT, suspicious INTEGER DEFAULT 0, handled INTEGER DEFAULT 0,
                  triaged TEXT, PRIMARY KEY(account,id))""")
     c.execute("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)")
+    c.execute("CREATE TABLE IF NOT EXISTS failed (account TEXT NOT NULL, id TEXT NOT NULL, tries INTEGER NOT NULL, first REAL NOT NULL, last REAL NOT NULL, error TEXT NOT NULL, PRIMARY KEY(account,id))")
     have = [r["name"] for r in c.execute("PRAGMA table_info(mail)")]
     for col in ("label", "label_state"):
         if col not in have:
@@ -72,6 +76,9 @@ TRIAGE_SYSTEM = (
     "without the email: name the thing, the sender or company, and what for (e.g. 'Accept the GitHub invite to the team repo' or 'Pay the Comcast bill', never just "
     "'Accept or decline invitation' or 'Pay bill'). events = meetings or "
     "appointments with a date or time (title, when). Max 3 tasks and 2 events. Invent nothing.")
+
+
+LEASE_WAIT_S = 120
 
 
 def triage(msg: dict, choices: dict | None = None) -> dict:
@@ -111,14 +118,45 @@ def _seen(acct) -> set:
         return {r["id"] for r in c.execute("SELECT id FROM mail WHERE account=?", (acct,))}
 
 
-_DAY_WORDS = re.compile(r"\b(today|tonight|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|next week|in \d+ (?:day|week)s?)\b|\d{4}-\d{2}-\d{2}", re.I)
+def _status(e):
+    status = getattr(getattr(e, "resp", None), "status", None) or getattr(getattr(e, "response", None), "status_code", None)
+    return int(status) if status else 0
 
 
-def _day_of(when, sent):
-    w = (when or "").strip()
-    if not w or not (_DAY_WORDS.search(w) or workflows.parse_month_day(w.lower(), sent or workflows.today(), past_keeps_year=True)):
+def failures(account=None) -> list[dict]:
+    with _db() as c:
+        q = "SELECT * FROM failed" + (" WHERE account=?" if account else "") + " ORDER BY last, rowid"
+        return [dict(r) for r in c.execute(q, (account,) if account else ())]
+
+
+def _record_failure(acct, mid, e, now_ts):
+    error = f"{type(e).__name__} {_status(e) or ''}".strip()
+    with _db() as c:
+        c.execute("INSERT INTO failed(account,id,tries,first,last,error) VALUES(?,?,1,?,?,?) "
+                  "ON CONFLICT(account,id) DO UPDATE SET tries=tries+1, last=excluded.last, error=excluded.error", (acct, mid, now_ts, now_ts, error))
+
+
+def _forget_failure(acct, mid):
+    with _db() as c:
+        c.execute("DELETE FROM failed WHERE account=? AND id=?", (acct, mid))
+
+
+def _login_check(name, e):
+    if isinstance(e, gmail.MailLoginExpired):
+        raise e
+    if _status(e) == 401:
+        raise gmail.MailLoginExpired(f"Gmail login for '{name}' was refused. Sign in again.") from e
+
+
+def _day_of(phrase, sent):
+    w = (phrase or "").strip()
+    base = sent or workflows.today()
+    try:
+        if not w or not dates.has_date(w, base):
+            return None
+        return dates.due_date(w, base, loose=True)
+    except ValueError:
         return None
-    return dt.date.fromisoformat(workflows.resolve_due(w, sent))
 
 
 def _add_todo(acct, msg, title, due, note, key):
@@ -149,7 +187,10 @@ def _propose(acct, msg, t, cfg):
     for i, ev in enumerate(t["events"]):
         key, src = f"emailev:{acct}:{msg['id']}:{i}", f"email:{acct}:{msg['id']}"
         try:
-            start = inbox.parse_when(ev["when"])
+            try:
+                start = inbox.parse_when(ev["when"])
+            except ValueError:
+                start = dates.moment(ev["when"], dt.datetime.now(gcal.TZ), loose=True)
         except ValueError as e:
             start, why = None, str(e)
         if start:
@@ -253,53 +294,106 @@ def migrate_email_tasks() -> dict:
     return {"moved": len(moves)}
 
 
+RETRY_DAYS, RETRY_PER_RUN, MODEL_ERRORS_IN_A_ROW = 14, 5, 3
+MODEL_DOWN_CODES = (401, 403, 404, 429, 502, 503, 504)
+
+
 def check(now=None, max_per_run=15, query="in:inbox newer_than:2d") -> dict:
-    import mailorganize
     cfg = config.load()
     migrate_email_tasks()
-    stats = {"new": 0, "flagged": 0, "proposals": 0, "suspicious": 0, "accounts": 0}
+    stats = {"new": 0, "flagged": 0, "proposals": 0, "suspicious": 0, "accounts": 0, "failed": 0}
     now_ts = (now or dt.datetime.now()).timestamp()
+    down_since = _meta_get("model_down_since")
+    if down_since and query == "in:inbox newer_than:2d":
+        query = f"in:inbox newer_than:{min(14, int((now_ts - float(down_since)) // 86400) + 3)}d"
+    failed_account = None
+    with _db() as c:
+        c.execute("DELETE FROM failed WHERE first<?", (now_ts - RETRY_DAYS * 86400,))
     for a in gmail.accounts():
         stats["accounts"] += 1
-        ids = gmail.list_ids(a["name"], query, 40)
-        seen = _seen(a["name"])
         try:
-            choices = mailorganize.choices_for(a["name"])
-        except gmail.MailLoginExpired:
-            raise
-        except Exception:
-            choices = {}
-        for mid in list(reversed([i for i in ids if i not in seen][:max_per_run])):
-            try:
-                msg = gmail.get(a["name"], mid)
-            except gmail.MailLoginExpired:
-                raise
-            except Exception:
-                continue
-            try:
-                t = triage(msg, choices)
-            except (httpx.HTTPError, OSError):
-                break
-            except Exception:
-                t = {"importance": "normal", "label": "", "needs_reply": False, "suspicious": False, "tasks": [], "events": [],
-                     "reason": "Couldn't sort this one automatically.", "summary": str(msg.get("snippet") or "")[:140]}
-            _store(a["name"], msg, t)
-            try:
-                standing.check_event("mail", f"{msg.get('from', '')} {msg.get('subject', '')} {msg.get('snippet', '')}")
-            except Exception:
-                pass
-            stats["new"] += 1
-            stats["suspicious"] += int(t["suspicious"])
-            recent = now_ts - msg["ts"] < 12 * 3600
-            if cfg["mail_flag"] and recent and t["importance"] == "high":
-                inbox.add("mail", f"📧 {sender_name(msg['from'])}: {msg['subject'][:90]}", (t["reason"] + (" Needs a reply." if t["needs_reply"] else "")).strip(), "#/mail",
-                          key=f"mail:{a['name']}:{mid}")
-                stats["flagged"] += 1
-            if cfg["mail_find_tasks"] and not t["suspicious"] and t["importance"] != "low":
-                stats["proposals"] += _propose(a["name"], msg, t, cfg)
+            _check_account(a["name"], cfg, query, max_per_run, now_ts, stats)
+        except Exception as e:
+            failed_account = failed_account or e
     with _db() as c:
-        c.execute("INSERT OR REPLACE INTO meta(k,v) VALUES('last_check',?)", (dt.datetime.now().isoformat(timespec="seconds"),))
+        if stats.get("error"):
+            c.execute("INSERT OR IGNORE INTO meta(k,v) VALUES('model_down_since',?)", (str(now_ts),))
+        elif not failed_account:
+            c.execute("DELETE FROM meta WHERE k='model_down_since'")
+            c.execute("INSERT OR REPLACE INTO meta(k,v) VALUES('last_check',?)", (dt.datetime.now().isoformat(timespec="seconds"),))
+    if failed_account:
+        raise failed_account
     return stats
+
+
+def _check_account(name, cfg, query, max_per_run, now_ts, stats):
+    import mailorganize
+    try:
+        ids = gmail.list_ids(name, query, 40)
+    except Exception as e:
+        _login_check(name, e)
+        raise
+    seen = _seen(name)
+    try:
+        choices = mailorganize.choices_for(name)
+    except gmail.MailLoginExpired:
+        raise
+    except Exception:
+        choices = {}
+    retry = [f["id"] for f in failures(name)]
+    fresh = list(reversed([i for i in ids if i not in seen and i not in retry][:max_per_run]))
+    model_errors = 0
+    for mid in fresh + [i for i in retry if i not in seen][:RETRY_PER_RUN]:
+        if not llm_lease.wait(LEASE_WAIT_S):
+            break
+        try:
+            msg = gmail.get(name, mid)
+        except Exception as e:
+            _login_check(name, e)
+            if _status(e) == 404:
+                _forget_failure(name, mid)
+            else:
+                _record_failure(name, mid, e, now_ts)
+                stats["failed"] += 1
+            continue
+        try:
+            t = triage(msg, choices)
+        except (httpx.HTTPError, OSError) as e:
+            _record_failure(name, mid, e, now_ts)
+            stats["failed"] += 1
+            model_errors += 1
+            if not isinstance(e, httpx.HTTPStatusError) or _status(e) in MODEL_DOWN_CODES or model_errors >= MODEL_ERRORS_IN_A_ROW:
+                stats["error"] = MODEL_DOWN
+                break
+            continue
+        except Exception:
+            t = {"importance": "normal", "label": "", "needs_reply": False, "suspicious": False, "tasks": [], "events": [],
+                 "reason": "Couldn't sort this one automatically.", "summary": str(msg.get("snippet") or "")[:140]}
+        model_errors = 0
+        _store(name, msg, t)
+        _forget_failure(name, mid)
+        try:
+            standing.check_event("mail", f"{msg.get('from', '')} {msg.get('subject', '')} {msg.get('snippet', '')}")
+        except Exception:
+            pass
+        stats["new"] += 1
+        stats["suspicious"] += int(t["suspicious"])
+        recent = now_ts - msg["ts"] < 12 * 3600
+        if cfg["mail_flag"] and recent and t["importance"] == "high":
+            inbox.add("mail", f"📧 {sender_name(msg['from'])}: {msg['subject'][:90]}", (t["reason"] + (" Needs a reply." if t["needs_reply"] else "")).strip(), "#/mail",
+                      key=f"mail:{name}:{mid}")
+            stats["flagged"] += 1
+        if cfg["mail_find_tasks"] and not t["suspicious"] and t["importance"] != "low":
+            stats["proposals"] += _propose(name, msg, t, cfg)
+
+
+MODEL_DOWN = "Couldn't sort new mail because the language model isn't answering. It stays unsorted until the next check."
+
+
+def _meta_get(k):
+    with _db() as c:
+        r = c.execute("SELECT v FROM meta WHERE k=?", (k,)).fetchone()
+        return r["v"] if r else None
 
 
 def last_check():

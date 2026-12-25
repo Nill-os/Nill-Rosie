@@ -482,7 +482,8 @@ def main():
         raise SystemExit("Dictation is already running.")
     cfg = config.load()
     if not (cfg["dictation_on"] or cfg["ai_on"]):
-        raise SystemExit("Dictation and the AI hold-to-talk are both switched off in Settings.")
+        print("Dictation and the AI hold-to-talk are both switched off in Settings.")
+        return
     modes = []
     if cfg["dictation_on"]:
         modes.append(Dictation("dictate"))

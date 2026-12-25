@@ -1,5 +1,6 @@
 # board #801 owner-model-only-sorts
 import datetime as dt
+import functools
 import json
 import re
 import threading
@@ -12,6 +13,7 @@ import gcal
 import memory
 import tasks
 import ollama_url
+import when
 
 VAULT = Path(__file__).resolve().parent.parent / "vault"
 SCRATCH = VAULT / "Scratch Pad.md"
@@ -45,66 +47,19 @@ def init_vault():
         render_board()
 
 
-_MONTHS = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12}
-_MD_NAME = re.compile(r"\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.? (\d{1,2})(?:st|nd|rd|th)?\b(?:,? (\d{4}))?")
-_MD_DAYFIRST = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)? (?:of )?(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b(?:,? (\d{4}))?")
-_MD_NUM = re.compile(r"\b(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?\b")
-
-
 def parse_month_day(text: str, base: dt.date, past_keeps_year: bool = False):
-    s = text.lower()
-    y = mo = d = None
-    m = _MD_NAME.search(s)
-    if m:
-        mo, d, y = _MONTHS[m.group(1)[:3]], int(m.group(2)), m.group(3)
-    else:
-        m = _MD_DAYFIRST.search(s)
-        if m:
-            d, mo, y = int(m.group(1)), _MONTHS[m.group(2)[:3]], m.group(3)
-        else:
-            m = _MD_NUM.search(s)
-            if m:
-                mo, d, y = int(m.group(1)), int(m.group(2)), m.group(3)
-                if y and len(y) == 2:
-                    y = "20" + y
-    if not (mo and d and 1 <= mo <= 12 and 1 <= d <= 31):
-        return None
-    try:
-        if y:
-            return dt.date(int(y), mo, d)
-        cand = dt.date(base.year, mo, d)
-        if cand < base and not (past_keeps_year and (base - cand).days <= 60):
-            cand = dt.date(base.year + 1, mo, d)
-        return cand
-    except ValueError:
-        return None
+    return when.month_day(text, base, past_keeps_year)
 
 
 def resolve_due(phrase: str, base: dt.date | None = None) -> str:
-    base = base or today()
-    p = (phrase or "").strip().lower()
-    if not p:
-        return base.isoformat()
-    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", p):
-        return p
-    if p in ("today", "tonight", "now", "this morning", "this afternoon", "this evening"):
-        return base.isoformat()
-    md = parse_month_day(p, base, past_keeps_year=True)
-    if md:
-        return md.isoformat()
-    m = re.search(r"\bin (\d+) (day|week)s?\b", p)
-    if m:
-        return (base + dt.timedelta(days=int(m.group(1)) * (7 if m.group(2) == "week" else 1))).isoformat()
-    if p == "tomorrow" or p.startswith("tomorrow"):
-        return (base + dt.timedelta(days=1)).isoformat()
-    days = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
-    for i, name in enumerate(days):
-        if name in p:
-            ahead = (i - base.weekday()) % 7 or 7
-            return (base + dt.timedelta(days=ahead)).isoformat()
-    if "next week" in p:
-        return (base + dt.timedelta(days=(7 - base.weekday()))).isoformat()
-    return base.isoformat()
+    return when.due_date(phrase or "", base or today()).isoformat()
+
+
+def due_or_note(title: str, phrase: str) -> tuple[str, str]:
+    try:
+        return title, resolve_due(phrase)
+    except when.DateError:
+        return f"{title} (date unclear: {phrase.strip()[:40]})", resolve_due("")
 
 
 LLM_JSON_PREDICT = 4096  # board #801 why-cap-model-output
@@ -235,7 +190,7 @@ def _sync_scratch(report: list[str]):
     for t in d["tasks"]:
         title = t["title"].strip()
         if title and title.lower() not in open_titles:
-            due = resolve_due(t.get("when", ""))
+            title, due = due_or_note(title, t.get("when", ""))
             tasks.add(title, due)
             added.append(f"{title} ({due})")
     for idea in d["ideas"]:
@@ -326,10 +281,11 @@ def _sync_meetings(report: list[str], via_proposals: bool = False):
         for a in mine:
             if via_proposals:  # board #801 owner-meeting-tasks-approval
                 import proposals
-                proposals.add("task", a["title"].strip(), {"title": a["title"].strip(), "due": resolve_due(a["when"]) if a.get("when") else ""}, detail=f"From meeting: {title}", source=f"meeting:{new.stem}",
+                named, due = due_or_note(a["title"].strip(), a.get("when", ""))
+                proposals.add("task", named, {"title": named, "due": due if a.get("when") else ""}, detail=f"From meeting: {title}", source=f"meeting:{new.stem}",
                               key=f"mtask:{new.stem}:{a['title'].strip()[:40]}")
             else:
-                tasks.add(a["title"].strip(), resolve_due(a.get("when", "")))
+                tasks.add(*due_or_note(a["title"].strip(), a.get("when", "")))
         add_to_memfile("waiting_on", waiting)
         add_to_memfile("decisions", decisions)
         append_daily("Meetings", [f"[[{new.stem}]]: {summary}"])
@@ -337,6 +293,18 @@ def _sync_meetings(report: list[str], via_proposals: bool = False):
         report.append(f"Meeting '{title}' processed{trunc}: {len(mine)} task(s) for you, {len(others)} waiting-on, {len(decisions)} decision(s){note}.")
 
 
+_sync_lock = threading.RLock()
+
+
+def _one_at_a_time(fn):
+    @functools.wraps(fn)
+    def run(*args, **kwargs):
+        with _sync_lock:
+            return fn(*args, **kwargs)
+    return run
+
+
+@_one_at_a_time
 def sync() -> str:
     init_vault()
     report: list[str] = []
@@ -383,6 +351,7 @@ WRAP_SCHEMA = {"type": "object", "required": ["summary", "memory"], "properties"
     "memory": {"type": "object", "required": [k for k, _ in MEM_SECTIONS], "properties": {k: _arr() for k, _ in MEM_SECTIONS}}}}
 
 
+@_one_at_a_time
 def wrap_up() -> str:
     init_vault()
     out = [sync()]

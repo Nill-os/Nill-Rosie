@@ -1,8 +1,26 @@
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut android:shortcutId="talk" android:enabled="true" android:icon="@mipmap/ic_launcher"
         android:shortcutShortLabel="@string/shortcut_talk" android:shortcutLongLabel="@string/shortcut_talk_long">
-        <intent android:action="android.intent.action.VIEW" android:targetPackage="app.rosie.assistant" android:targetClass="app.rosie.assistant.MainActivity">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="app.rosie.assistant" android:targetClass="app.rosie.assistant.OwnEntry">
             <extra android:name="talk" android:value="true" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="today" android:enabled="true" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_today" android:shortcutLongLabel="@string/shortcut_today_long">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="app.rosie.assistant" android:targetClass="app.rosie.assistant.OwnEntry">
+            <extra android:name="page" android:value="today" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="calls" android:enabled="true" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_calls" android:shortcutLongLabel="@string/shortcut_calls_long">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="app.rosie.assistant" android:targetClass="app.rosie.assistant.OwnEntry">
+            <extra android:name="page" android:value="calls" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="queue" android:enabled="true" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_queue" android:shortcutLongLabel="@string/shortcut_queue_long">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="app.rosie.assistant" android:targetClass="app.rosie.assistant.OwnEntry">
+            <extra android:name="page" android:value="queue" />
         </intent>
     </shortcut>
 </shortcuts>

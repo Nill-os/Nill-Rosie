@@ -48,12 +48,12 @@ def trusted() -> list[str]:
 def set_trust(pc: str, on: bool) -> list[str]:
     if not PC.fullmatch(pc or ""):
         raise ValueError("That isn't a PC name.")
-    cfg = config.load()
-    now = set(trusted())
-    (now.add if on else now.discard)(pc)
-    cfg["board_link_trust"] = sorted(now)
-    config.save(cfg)
-    return cfg["board_link_trust"]
+
+    def change(cfg):
+        now = {p for p in cfg.get("board_link_trust") or [] if isinstance(p, str) and PC.fullmatch(p)}
+        (now.add if on else now.discard)(pc)
+        cfg["board_link_trust"] = sorted(now)
+    return config.update(change)["board_link_trust"]
 
 
 def known_pcs() -> list[str]:
@@ -105,7 +105,7 @@ def received(pc: str, agent: str, post_id: int, text: str) -> str:
         start(pc, agent, post_id, text, "trusted")
         return "trusted"
     import proposals
-    proposals.add("peer_task", f"Task from {pc}'s Claude", {"pc": pc, "agent": agent, "id": post_id, "text": text}, detail=text[:400],
+    proposals.add("peer_task", f"Task from {pc}'s Claude", {"pc": pc, "agent": agent, "id": post_id, "text": text}, detail=text,
                   source=f"board:{pc}", key=f"peer:{pc}:{post_id}")
     return "ask"
 
@@ -266,4 +266,8 @@ def _comment(r: dict, ok: bool, out: str, strict: bool = False):
     except Exception as e:
         logging.warning("peer_tasks: comment failed: %s", e)
         if strict:
+            unsure = isinstance(e, httpx.TransportError) and not isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout))
+            if unsure or (isinstance(e, httpx.HTTPStatusError) and e.response.status_code >= 500):
+                import proposals
+                raise proposals.MaybeDone("GitHub did not answer in time. Check GitHub before you send it again.") from e
             raise ValueError("GitHub did not take the comment. Try again.") from e

@@ -36,7 +36,7 @@ VIEWS.graph = async () => {
   const bar = h('div', { class: 'card gbar' }, srcSeg, h('div', { class: 'grow2' }, search, btn('Find', '', () => { G.q = search.value.trim(); load(); }),
     btn('All', '', () => { search.value = ''; G.q = ''; load(); })),
     h('div', { class: 'gopts' }, modeSeg, h('span', { class: 'muted' }, 'Show'), sizeSeg, tog('Old facts', 'old', 'Also facts that were replaced or expired')), hiddenBox,
-    h('div', { class: 'gzoom' }, btn('−', '', () => zoomAt(0.8)), btn('+', '', () => zoomAt(1.25)), btn('Fit', '', fit)));
+    h('div', { class: 'gzoom' }, h('button', { class: 'btn ', type: 'button', 'aria-label': 'Zoom out', onclick: () => zoomAt(0.8) }, '−'), h('button', { class: 'btn ', type: 'button', 'aria-label': 'Zoom in', onclick: () => zoomAt(1.25) }, '+'), btn('Fit', '', fit)));
   const stage = h('div', { class: 'gstage' }, canvas, info, side);
   show(h('div', { class: 'gpage' }, bar, stage));
   drawSrc(); drawSize(); drawHidden(); drawMode();
@@ -457,7 +457,7 @@ VIEWS.graph = async () => {
     const head = h('div', { class: 'gsh' }, h('b', {}, ids.length > 1 ? 'How they are connected' : name(ids[0])), btn('✕', 'sm', clearMulti));
     const chips = h('div', { class: 'gpick' }, ids.map((id) => h('span', { class: 'chip', style: `border-color:${(G.byId.get(id) || {}).color || '#8696AE'}` }, name(id))));
     if (ids.length < 2) { side.replaceChildren(head, chips, h('p', { class: 'muted' }, 'Ctrl+click another dot to see how they are connected.')); return; }
-    side.replaceChildren(head, chips, h('div', { class: 'muted' }, 'Loading…'));
+    side.replaceChildren(head, chips, loading());
     const hops = [...new Set(steps.filter((s) => s.chain).flatMap((s) => s.chain.slice(1).map((x, j) => ekey(s.chain[j], x))))];
     let facts = {};
     if (hops.length) {
@@ -485,7 +485,7 @@ VIEWS.graph = async () => {
     G.sel = id; paint();
     const n = G.byId.get(id);
     side.hidden = false;
-    side.replaceChildren(h('div', { class: 'gsh' }, h('b', {}, n ? n.name : ''), btn('✕', 'sm', closeSide)), h('div', { class: 'muted' }, 'Loading…'));
+    side.replaceChildren(h('div', { class: 'gsh' }, h('b', {}, n ? n.name : ''), btn('✕', 'sm', closeSide)), loading());
     let d;
     try { d = await J(`/api/graph/node?source=${encodeURIComponent(G.source)}&id=${encodeURIComponent(id)}`); } catch (e) { d = { error: e.message }; }
     if (!G || G.sel !== id) return;

@@ -8,6 +8,7 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from tzlocal import get_localzone
 
+import atomic
 import plat
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -28,8 +29,7 @@ def login():
     from google_auth_oauthlib.flow import InstalledAppFlow
     flow = InstalledAppFlow.from_client_secrets_file(str(CLIENT_FILE), SCOPES)
     creds = flow.run_local_server(port=0, prompt="consent")
-    TOKEN_FILE.write_text(creds.to_json())
-    TOKEN_FILE.chmod(0o600)
+    atomic.write_text(TOKEN_FILE, creds.to_json(), 0o600)
     try:
         import health
         health.record_login("google")
@@ -55,8 +55,7 @@ def service():
             _login_failed_until = time.time() + 120
             _login_failed_msg = msg
             raise LoginExpired(msg) from e
-        TOKEN_FILE.write_text(creds.to_json())
-        TOKEN_FILE.chmod(0o600)
+        atomic.write_text(TOKEN_FILE, creds.to_json(), 0o600)
     _login_failed_until = 0.0
     return build("calendar", "v3", credentials=creds, cache_discovery=False)
 
@@ -104,13 +103,12 @@ def _service_cal():
 
 
 def get_or_create_test_calendar():
-    from config import load, save
+    from config import load, update
     cfg = load()
     if cfg["test_calendar_id"]:
         return cfg["test_calendar_id"]
     cal = service().calendars().insert(body={"summary": "Assistant Test", "timeZone": str(TZ)}).execute()
-    cfg["test_calendar_id"] = cal["id"]
-    save(cfg)
+    update(lambda c: c.update(test_calendar_id=cal["id"]))
     return cal["id"]
 
 

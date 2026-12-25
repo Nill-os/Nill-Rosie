@@ -45,6 +45,7 @@ def world(monkeypatch):
         elif args[-3:-1] == ("rm", "-rf"):
             shutil.rmtree(cmd.replace(ss.A0_PATH, str(ss.A0_SKILLS)), ignore_errors=True)
         return subprocess.CompletedProcess(args, 0, b"", b"")
+    monkeypatch.setattr(ss.local_only, "on", lambda: False)
     monkeypatch.setattr(ss, "_docker", docker)
     return calls
 
@@ -255,3 +256,25 @@ def test_the_library_copy_wins_and_adopting_again_keeps_the_owners_edits(world):
     ss.sync()
     assert "My way." in (ss.A0_SKILLS / "prusa-xl" / "SKILL.md").read_text(encoding="utf-8")
     assert "Old way." in (ss.CLAUDE_SKILLS / "prusa-xl" / "SKILL.md").read_text(encoding="utf-8")
+
+
+def test_local_only_neither_reads_nor_changes_claudes_folder(world, monkeypatch):
+    _skill(ss.CLAUDE_SKILLS, "old-claude-skill", "From Claude.", "Body.")
+    skills.DIR.mkdir(parents=True, exist_ok=True)
+    (skills.DIR / "rosie-own.md").write_text("Rosie's own.\n\nSteps.\n")
+    ss.sync()
+    assert (ss.CLAUDE_SKILLS / "rosie-own" / ss.MARK).exists() and (skills.DIR / "old-claude-skill.md").exists()
+    before = {p: p.read_bytes() for p in ss.CLAUDE.rglob("*") if p.is_file()}
+    monkeypatch.setattr(ss.local_only, "on", lambda: True)
+    (skills.DIR / "rosie-private.md").write_text("Private.\n\nSteps.\n")
+    out = ss.sync()
+    assert {p: p.read_bytes() for p in ss.CLAUDE.rglob("*") if p.is_file()} == before
+    assert (ss.A0_SKILLS / "rosie-private" / "SKILL.md").exists() and out["counts"]["claude"] == 0
+    assert not (skills.DIR / "old-claude-skill.md").exists() and not [k for v in out.values() if isinstance(v, list) for k in v if k.startswith("claude:")]
+
+
+def test_local_only_still_shares_the_saved_library(world, monkeypatch):
+    monkeypatch.setattr(ss.local_only, "on", lambda: True)
+    _skill(ss.LIBRARY, "kept-skill", "Saved copy.", "Body.")
+    ss.sync()
+    assert (skills.DIR / "kept-skill.md").exists() and (ss.A0_SKILLS / "kept-skill" / "SKILL.md").exists() and not (ss.CLAUDE_SKILLS / "kept-skill").exists()

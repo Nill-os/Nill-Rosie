@@ -19,6 +19,7 @@ import a0_host
 import actions
 import agent
 import testguard
+import when
 import workflows
 
 BIND_RETRY_S = 30
@@ -119,7 +120,10 @@ def run(name: str, args) -> str:
     for k in DATE_ARGS:
         v = args.get(k)
         if isinstance(v, str) and v.strip() and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", v.strip()):
-            args[k] = (agent.now().date() - dt.timedelta(days=1)).isoformat() if v.strip().lower() == "yesterday" else workflows.resolve_due(v)
+            try:
+                args[k] = (agent.now().date() - dt.timedelta(days=1)).isoformat() if v.strip().lower() == "yesterday" else workflows.resolve_due(v)
+            except when.DateError as e:
+                return json.dumps({"error": str(e)})
     if name not in agent.TOOLS or name in HIDDEN:
         return json.dumps({"error": f"There is no Rosie tool named '{name}'. Groups and tools:\n{index()}"})
     if _limited():

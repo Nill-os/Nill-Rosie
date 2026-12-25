@@ -703,7 +703,7 @@ def act(body: dict) -> dict:
             _rosie_py(f"import corner; corner.save_settings({{'corner_on': {on}}})")
             return {"ok": True, "msg": "Rosie browses when idle." if on else "Rosie's browsing is off."}
         if name == "planning":
-            _rosie_py(f"import config; c = config.load(); c['claude_planning'] = {on}; config.save(c)")
+            _rosie_py(f"import config; config.update(lambda c: c.update(claude_planning={on}))")
             if not on:
                 return {"ok": True, "msg": "Rosie plans on her own model."}
             try:
@@ -712,7 +712,7 @@ def act(body: dict) -> dict:
                 line = ""
             return {"ok": True, "msg": "Planning is on. " + line if line else "Planning is on."}
         if name == "local_only":
-            _rosie_py(f"import config; c = config.load(); c['local_only'] = {on}; config.save(c)")
+            _rosie_py(f"import config; config.update(lambda c: c.update(local_only={on}))")
             return {"ok": True, "msg": "Local only: Rosie starts and contacts no outside AI." if on else "Outside AIs are allowed again. Planning with Claude is a separate switch."}
         return {"error": "Unknown switch."}
     return {"error": "Unknown action."}

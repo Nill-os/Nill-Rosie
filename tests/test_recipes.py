@@ -1,5 +1,7 @@
 import json
 
+import httpx
+
 import web
 
 PAGE = """<html><head><script type="application/ld+json">%s</script></head><body>blah</body></html>"""
@@ -33,10 +35,8 @@ def test_many_reviews_beat_a_perfect_score_from_a_few():
 def test_find_recipe_picks_the_best_and_never_invents(monkeypatch):
     pages = {"https://a.test": recipe_page("Few", 5.0, 3), "https://b.test": recipe_page("Many", 4.8, 1220), "https://c.test": "<html>nothing</html>"}
     monkeypatch.setattr(web, "web_search", lambda q: [{"title": k, "url": k, "snippet": ""} for k in pages])
-    class R:
-        def __init__(self, u): self.status, self.body, self.headers, self.encoding = 200, pages[u].encode(), {}, "utf-8"
-    monkeypatch.setattr(web, "public_url_problem", lambda u: None)
-    monkeypatch.setattr(web, "_scrapling_get", lambda u, **k: R(u))
+    monkeypatch.setattr(web, "_resolve", lambda host: ["93.184.216.34"])
+    monkeypatch.setattr(web, "_public_transport", httpx.MockTransport(lambda req: httpx.Response(200, text=pages["https://" + req.headers["host"]])))
     out = web.find_recipe("thin crust pizza dough")
     assert out["best"]["name"] == "Many" and out["others"][0]["name"] == "Few" and "source URL" in out["note"]
     monkeypatch.setattr(web, "web_search", lambda q: [{"title": "c", "url": "https://c.test", "snippet": ""}])

@@ -1,8 +1,8 @@
 import jobs
+import when as when_mod
 import contextlib
 import datetime as dt
 import json
-import re
 import sqlite3
 import threading
 from pathlib import Path
@@ -66,53 +66,8 @@ def _aware(d, ref):
     return d if d.tzinfo else d.replace(tzinfo=ref.tzinfo)
 
 
-def _clock(txt):
-    m = re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?(?!\d)", txt)
-    if not m:
-        return None
-    h, mi = int(m.group(1)), int(m.group(2) or 0)
-    ap = (m.group(3) or "").replace(".", "")
-    if not (m.group(2) or ap):
-        return None
-    if ap:
-        if not 1 <= h <= 12:
-            return None
-        h = h % 12 + (12 if ap == "pm" else 0)
-    if h > 23 or mi > 59:
-        return None
-    return f"{h:02d}:{mi:02d}"
-
-
 def parse_when(text, now=None):
-    now = now or _now()
-    t = re.sub(r"\s+", " ", (text or "").lower().strip())
-    m = re.fullmatch(r"in (\d+|an?|half an) ?(minute|min|hour|hr|day|week)s?", t)
-    if m:
-        n = {"a": 1, "an": 1, "half an": 0.5}.get(m.group(1)) or int(m.group(1))
-        unit = {"minute": "minutes", "min": "minutes", "hour": "hours", "hr": "hours", "day": "days", "week": "weeks"}[m.group(2)]
-        if n <= 0 or n > 400:
-            raise ValueError("That time is out of range.")
-        return {"kind": "once", "at": (now + dt.timedelta(**{unit: n})).replace(second=0, microsecond=0).isoformat()}
-    clock = _clock(t)
-    if not clock:
-        raise ValueError("I need a time like 8am or 7:30.")
-    if re.search(r"\bweekdays?\b", t):
-        return {"kind": "weekly", "days": [0, 1, 2, 3, 4], "time": clock}
-    if re.search(r"\bweekends?\b", t):
-        return {"kind": "weekly", "days": [5, 6], "time": clock}
-    named = sorted({DAY_ALIASES[w] for w in re.findall(r"[a-z]+", t) if w in DAY_ALIASES})
-    if named and not re.search(r"\b(tomorrow|today)\b", t):
-        return {"kind": "weekly", "days": named, "time": clock}
-    if re.search(r"\b(daily|every ?day|each day|everyday|every morning|every evening|every night)\b", t):
-        return {"kind": "weekly", "days": list(range(7)), "time": clock}
-    h, mi = map(int, clock.split(":"))
-    day = now.date() + dt.timedelta(days=1 if "tomorrow" in t else 0)
-    at = dt.datetime.combine(day, dt.time(h, mi), tzinfo=now.tzinfo)
-    if at <= now:
-        if "today" in t:
-            raise ValueError("That time has already passed today.")
-        at += dt.timedelta(days=1)
-    return {"kind": "once", "at": at.isoformat()}
+    return when_mod.schedule(text, now or _now())
 
 
 def next_run(spec, after):
@@ -220,16 +175,50 @@ def _missed(spec, first_due, now):
     return max(0, n - 1)
 
 
+_running: set = set()
+
+
+def _tell(title, body, key, now):
+    import inbox
+    inbox.add("schedule", title, body, "#/inbox", key=key, now=now)
+
+
+def _when_words(iso):
+    return f"{dt.datetime.fromisoformat(iso):%a %b %d at %H:%M}"
+
+
+def _recover(c, now):
+    lost = []
+    q = """SELECT r.id rid, r.status run, r.note due, s.id sid, s.prompt, s.status FROM schedule_runs r JOIN schedules s ON s.id=r.schedule_id
+           WHERE r.status IN ('queued','started')"""
+    for r in c.execute(q).fetchall():
+        if (str(DB), r["rid"]) in _running:
+            continue
+        if r["run"] == "queued":
+            if r["status"] in ("active", "done"):
+                c.execute("UPDATE schedules SET next_run=?, status='active' WHERE id=?", (r["due"], r["sid"]))
+            c.execute("DELETE FROM schedule_runs WHERE id=?", (r["rid"],))
+            continue
+        c.execute("UPDATE schedule_runs SET status='interrupted', note=? WHERE id=?", ("Rosie restarted during this run", r["rid"]))
+        lost.append((f"Scheduled run was interrupted: {r['prompt'][:80]}",
+                     "Rosie restarted while this was running, so it may not have finished. It was not run again, so nothing happens twice.",
+                     f"schedlost:{r['sid']}:{r['due']}"))
+    return lost
+
+
 def due(now=None, limit=None):
     now = now or _now()
-    out = []
+    out, tell = [], []
     with _lock, _db() as c:
+        tell += _recover(c, now)
         for r in c.execute("SELECT * FROM schedules WHERE status IN ('active','paused') ORDER BY next_run").fetchall():
             spec = json.loads(r["spec"])
             if r["status"] == "paused":
                 if r["paused_at"] and now - _aware(dt.datetime.fromisoformat(r["paused_at"]), now) > dt.timedelta(days=STALE_PAUSED_DAYS):
                     c.execute("UPDATE schedules SET status='expired', next_run=NULL WHERE id=?", (r["id"],))
                     _log(c, r["id"], now, "expired", note="paused too long")
+                    tell.append((f"Scheduled prompt expired: {r['prompt'][:80]}", f"It was paused for more than {STALE_PAUSED_DAYS} days. Add it again if you still need it.",
+                                 f"schedexp:{r['id']}"))
                 continue
             if not r["next_run"]:
                 continue
@@ -239,29 +228,52 @@ def due(now=None, limit=None):
             if spec["kind"] == "once" and now - at > dt.timedelta(hours=STALE_ONCE_HOURS):
                 c.execute("UPDATE schedules SET status='expired', next_run=NULL WHERE id=?", (r["id"],))
                 _log(c, r["id"], now, "expired", note="missed by more than a day")
+                tell.append((f"Scheduled prompt expired: {r['prompt'][:80]}",
+                             f"It was due {_when_words(at.isoformat())}, but Rosie couldn't run it within a day, so it did not run. Add it again if you still need it.",
+                             f"schedexp:{r['id']}"))
                 continue
             if limit is not None and len(out) >= limit:
                 continue
             missed = _missed(spec, at, now) if spec["kind"] != "once" else 0
             nxt = next_run(spec, now)
             c.execute("UPDATE schedules SET next_run=?, status=? WHERE id=?", (nxt.isoformat() if nxt else None, "active" if nxt else "done", r["id"]))
-            out.append({**_row(r), "missed": missed, "due_at": at.isoformat(timespec="minutes")})
+            run = c.execute("INSERT INTO schedule_runs(schedule_id,at,status,missed,note) VALUES(?,?,'queued',?,?)",
+                            (r["id"], now.isoformat(timespec="seconds"), missed, at.isoformat())).lastrowid
+            _running.add((str(DB), run))
+            out.append({**_row(r), "missed": missed, "due_at": at.isoformat(timespec="minutes"), "run_id": run})
+    for title, body, key in tell:
+        _tell(title, body, key, now)
     return out
+
+
+def start(run_id):
+    with _lock, _db() as c:
+        c.execute("UPDATE schedule_runs SET status='started' WHERE id=?", (run_id,))
 
 
 def finish(sid, ok, note="", missed=0, now=None):
     now = now or _now()
     with _lock, _db() as c:
         c.execute("UPDATE schedules SET last_run=?, runs=runs+1 WHERE id=?", (now.isoformat(timespec="seconds"), sid))
-        _log(c, sid, now, "ok" if ok else "error", missed, note)
+        status = "ok" if ok else "error"
+        open_run = c.execute("SELECT id FROM schedule_runs WHERE schedule_id=? AND status IN ('queued','started') ORDER BY id DESC LIMIT 1", (sid,)).fetchone()
+        if open_run:
+            _running.discard((str(DB), open_run["id"]))
+            c.execute("UPDATE schedule_runs SET at=?, status=?, missed=?, note=? WHERE id=?", (now.isoformat(timespec="seconds"), status, missed, note[:300], open_run["id"]))
+        else:
+            _log(c, sid, now, status, missed, note)
         streak = 0
         for r in c.execute("SELECT status FROM schedule_runs WHERE schedule_id=? ORDER BY id DESC LIMIT ?", (sid, MAX_FAILS)):
             if r["status"] != "error":
                 break
             streak += 1
         c.execute("UPDATE schedules SET fails=? WHERE id=?", (streak, sid))
-        if streak >= MAX_FAILS:
+        off = c.execute("SELECT prompt FROM schedules WHERE id=?", (sid,)).fetchone() if streak >= MAX_FAILS else None
+        if off:
             c.execute("UPDATE schedules SET status='expired', next_run=NULL WHERE id=?", (sid,))
+    if off:
+        _tell(f"Schedule turned off: {off['prompt'][:80]}", f"It failed {MAX_FAILS} times in a row, so it won't run again. Last error: {note[:200]}. Add it again to retry.",
+              f"schedoff:{sid}", now)
 
 
 def build_prompt(item):
@@ -269,26 +281,40 @@ def build_prompt(item):
     return f"Scheduled task from the owner{extra}: {item['prompt']}"
 
 
-def default_runner(prompt):
+def default_runner(prompt, item=None):
     import agent
-    reply = agent.chat([], prompt, "auto", untrusted=True)[0]
-    return str(reply)
+    import workqueue
+    out = agent.chat([], prompt, "auto", untrusted=True)
+    reply, pending = str(out[0]), out[1]
+    if not pending:
+        return reply
+    made = workqueue.propose(pending, None, f"schedule:{item['id']}" if item else "schedule",
+                             f"sched:{item['id']}:{item['due_at']}" if item else None)
+    asked = sum(a["state"] == "waiting" for a in made)
+    lost = len(made) - asked
+    note = f"Waiting for your OK in the inbox: {asked}. " if asked else ""
+    note += f"Could not ask you about {lost}, so it did not run. " if lost else ""
+    return note + reply
 
 
 def run_due(now=None, runner=None, notify=None, limit=2):
     now = now or _now()
-    runner = runner or default_runner
     done = []
-    for item in due(now, limit):
-        try:
-            reply = runner(build_prompt(item))
-            ok, note = True, str(reply or "")[:300]
-        except Exception as e:
-            reply, ok, note = "", False, f"{type(e).__name__}: {e}"
-        finish(item["id"], ok, note, item["missed"], now)
-        if notify:
-            notify(item, ok, reply if ok else note)
-        done.append({"id": item["id"], "ok": ok, "missed": item["missed"]})
+    items = due(now, limit)
+    try:
+        for item in items:
+            start(item["run_id"])
+            try:
+                reply = runner(build_prompt(item)) if runner else default_runner(build_prompt(item), item)
+                ok, note = True, str(reply or "")[:300]
+            except Exception as e:
+                reply, ok, note = "", False, f"{type(e).__name__}: {e}"
+            finish(item["id"], ok, note, item["missed"], now)
+            if notify:
+                notify(item, ok, reply if ok else note)
+            done.append({"id": item["id"], "ok": ok, "missed": item["missed"]})
+    finally:
+        _running.difference_update({(str(DB), i["run_id"]) for i in items})
     return done
 
 

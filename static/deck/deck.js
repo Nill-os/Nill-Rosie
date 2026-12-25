@@ -646,7 +646,8 @@ function readLook() {
 function lookTheme() {
   let d = null;
   try { d = JSON.parse(localStorage.getItem('rosie.theme.default')); } catch { }
-  return ['cyberdeck', 'jetsons'].includes(SET.theme) ? SET.theme : (d === 'jetsons' ? 'jetsons' : 'cyberdeck');
+  const known = ['aurora', 'cyberdeck', 'jetsons'];
+  return known.includes(SET.theme) ? SET.theme : (known.includes(d) ? d : 'aurora');
 }
 if (typeof SET.pct !== 'number') SET.pct = Math.round(SET.text / 13 * 20) * 5;
 readLook();

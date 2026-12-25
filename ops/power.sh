@@ -45,7 +45,7 @@ start_all() {
     systemctl start "$ROSIE_UNIT" && say "started Rosie" || say "could not start Rosie (try: sudo systemctl start $ROSIE_UNIT)"
   fi
   for _ in $(seq 1 45); do
-    curl -s -m 2 "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 && { say "Rosie is ready"; return 0; }
+    curl -sf -m 2 "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 && { say "Rosie is ready"; return 0; }
     sleep 2
   done
   say "Rosie did not answer within 90 seconds"; return 1

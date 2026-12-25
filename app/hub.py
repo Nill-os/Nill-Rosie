@@ -20,6 +20,7 @@ import briefs
 import chats
 import claude_plan
 import config
+import errors
 import ctxsize
 import gcal
 import memory
@@ -84,7 +85,7 @@ def home():
     except gcal.LoginExpired as e:
         out["calendar_error"] = str(e)
     except Exception as e:
-        out["calendar_error"] = f"{type(e).__name__}: {e}"
+        out["calendar_error"] = errors.report("home calendar", e)[0]
     out["tasks_today"] = [_task(t) for t in tasks.list_for(d.isoformat())]
     out["overdue"] = [_task(t) for t in tasks.overdue()]
     mem = workflows.read_memfile()
@@ -193,7 +194,8 @@ def task_rename(task_id: int, p: RenamePatch):
 
 @router.delete("/api/tasks/{task_id}")
 def task_delete(task_id: int):
-    tasks.delete(task_id)
+    if not tasks.delete(task_id):
+        return err("No such task", 404)
     return {"ok": True}
 
 
@@ -202,6 +204,18 @@ class NewEvent(BaseModel):
     date: str
     start: str
     end: str
+    double_book: bool = False
+
+
+def _on_day(e, day):
+    first, last = e["start"][:10], (e.get("end") or e["start"])[:10]
+    ends_today = not e["all_day"] and day == last and e["end"][11:16] != "00:00"
+    if not (day == first or first < day < last or ends_today):
+        return None
+    all_day = e["all_day"] or first < day < last
+    start = "" if all_day else e["start"][11:16] if day == first else "00:00"
+    end = "" if all_day or day != last else e["end"][11:16]
+    return {"id": e["id"], "title": e["title"], "all_day": all_day, "start": start, "end": end, "location": e["location"]}
 
 
 @router.get("/api/calendar")
@@ -213,15 +227,12 @@ def calendar(days: int = 7):
     except gcal.LoginExpired as e:
         return {"error": str(e), "days": []}
     except Exception as e:
-        return {"error": f"{type(e).__name__}: {e}", "days": []}
+        return {"error": errors.report("calendar", e)[0], "days": []}
     out = []
     for i in range(days):
         d = (start + dt.timedelta(days=i)).date()
-        mine = [e for e in evs if e["start"][:10] == d.isoformat()]
-        out.append({"date": d.isoformat(), "weekday": f"{d:%A}", "pretty": f"{d:%a %b} {d.day}",
-                    "events": [{"id": e["id"], "title": e["title"], "all_day": e["all_day"],
-                                "start": "" if e["all_day"] else e["start"][11:16], "end": "" if e["all_day"] else e["end"][11:16],
-                                "location": e["location"]} for e in mine]})
+        mine = [x for x in (_on_day(e, d.isoformat()) for e in evs) if x]
+        out.append({"date": d.isoformat(), "weekday": f"{d:%A}", "pretty": f"{d:%a %b} {d.day}", "events": mine})
     return {"days": out, "write_target": config.load()["write_target"]}
 
 
@@ -233,7 +244,13 @@ def calendar_add(e: NewEvent):
         return err("Use date YYYY-MM-DD and times HH:MM")
     if e.end <= e.start:
         return err("End must be after start")
-    r = actions.add_event(e.title.strip()[:150], f"{e.date}T{e.start}:00", f"{e.date}T{e.end}:00")
+    title, start, end = e.title.strip()[:150], f"{e.date}T{e.start}:00", f"{e.date}T{e.end}:00"
+    r = actions.add_event(title, start, end, double_book=e.double_book, _confirmed=e.double_book)
+    if r["status"] == "conflict":
+        clashes = "; ".join(f"{c['title']} ({c['start'][11:16]} to {c['end'][11:16]})" for c in r["conflicts"])
+        return JSONResponse({"error": f"Not added. That time overlaps: {clashes}.", "conflicts": r["conflicts"]}, status_code=409)
+    if r["status"] != "done":
+        return JSONResponse({"error": r.get("message") or "Not added.", "status": r["status"]}, status_code=409)
     return {**r, "calendar": config.load()["write_target"]}
 
 
@@ -374,7 +391,7 @@ def brief_generate(g: Gen):
     except gcal.LoginExpired as e:
         return err(str(e), 503)
     except Exception as e:
-        return err(f"{type(e).__name__}: {e}", 500)
+        return err(*errors.report("request", e))
 
 
 class Spaces(BaseModel):
@@ -420,9 +437,7 @@ def spaces_put(s: Spaces):
             clean.append(x)
     if not 0 < len(clean) <= 12:
         return err("Keep between 1 and 12 spaces")
-    cfg = config.load()
-    cfg["spaces"] = clean
-    config.save(cfg)
+    config.update(lambda c: c.update(spaces=clean))
     return {"spaces": clean}
 
 
@@ -445,48 +460,48 @@ def orchestrator(on: bool | None = None) -> bool | None:
 
 @router.post("/api/settings")
 def settings_set(s: Settings):
-    cfg = config.load()
+    new = {}
     if s.write_target is not None:
         if s.write_target not in ("test", "primary"):
             return err("write_target must be test or primary")
-        cfg["write_target"] = s.write_target
+        new["write_target"] = s.write_target
     if s.brief_time is not None:
         if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", s.brief_time):
             return err("brief_time must look like 06:30")
-        cfg["brief_time"] = s.brief_time
+        new["brief_time"] = s.brief_time
     if s.brain is not None:
         if s.brain not in ("rosie", "agent_zero"):
             return err("brain must be rosie or agent_zero")
-        cfg["brain"] = s.brain
+        new["brain"] = s.brain
     if s.a0_chat_ui is not None:
-        cfg["a0_chat_ui"] = bool(s.a0_chat_ui)
+        new["a0_chat_ui"] = bool(s.a0_chat_ui)
     if s.local_only is not None:
-        cfg["local_only"] = bool(s.local_only)
+        new["local_only"] = bool(s.local_only)
     if s.claude_planning is not None:
-        cfg["claude_planning"] = bool(s.claude_planning)
+        new["claude_planning"] = bool(s.claude_planning)
     if s.groq_api_key is not None:
-        cfg["groq_api_key"] = s.groq_api_key.strip()[:200]
+        new["groq_api_key"] = s.groq_api_key.strip()[:200]
     if s.gemini_api_key is not None:
-        cfg["gemini_api_key"] = s.gemini_api_key.strip()[:200]
+        new["gemini_api_key"] = s.gemini_api_key.strip()[:200]
     if s.orchestrator is not None and orchestrator(bool(s.orchestrator)) is None:
         return err("The orchestrate skill for Claude Code isn't installed on this PC.")
     if s.owner_name is not None:
-        cfg["owner_name"] = s.owner_name.strip()[:40]
+        new["owner_name"] = s.owner_name.strip()[:40]
     if s.hidden_pages is not None:
         if len(s.hidden_pages) > 40 or not all(isinstance(k, str) and re.fullmatch(r"[a-z0-9]{1,20}", k) for k in s.hidden_pages):
             return err("hidden_pages must be a list of page names")
-        cfg["hidden_pages"] = [k for k in dict.fromkeys(s.hidden_pages) if k != "settings"]
+        new["hidden_pages"] = [k for k in dict.fromkeys(s.hidden_pages) if k != "settings"]
     if s.menu_layout is not None:
         # board #734 owner-own-menu-order
         lay, why = _clean_menu_layout(s.menu_layout)
         if why:
             return err(why)
-        cfg["menu_layout"] = lay
+        new["menu_layout"] = lay
     if s.owner_notes is not None:
         if len(s.owner_notes) > 600:
             return err("Keep the notes under 600 characters")
-        cfg["owner_notes"] = s.owner_notes.strip()
-    config.save(cfg)
+        new["owner_notes"] = s.owner_notes.strip()
+    cfg = config.update(lambda c: c.update(new))
     if s.owner_notes is not None:
         import a0
         a0.write_include()
@@ -659,7 +674,7 @@ def _cached(key, ttl, fn):
     try:
         v = fn()
     except Exception as e:
-        v = {"error": f"{type(e).__name__}: {e}"}
+        v = {"error": errors.report("status", e)[0]}
     _cache[key] = (time.time(), v)
     return v
 
@@ -733,7 +748,7 @@ def routine(name: str):
     except gcal.LoginExpired as e:
         return err(str(e), 503)
     except Exception as e:
-        return err(f"{type(e).__name__}: {e}", 500)
+        return err(*errors.report("request", e))
     return err("Unknown routine", 404)
 
 
@@ -786,9 +801,7 @@ def look_theme(body: dict):
     t = str(body.get("theme") or "")
     if t not in ("aurora", "cyberdeck", "jetsons"):
         return err("Pick aurora, cyberdeck or jetsons")
-    cfg = config.load()
-    cfg["ui_theme"] = t
-    config.save(cfg)
+    config.update(lambda c: c.update(ui_theme=t))
     return {"ok": True, "ui_theme": t}
 
 
@@ -833,7 +846,8 @@ def reminder_add(r: NewReminder):
 
 @router.delete("/api/reminders/{rid}")
 def reminder_cancel(rid: int):
-    return inbox.cancel_reminder(rid)
+    r = inbox.cancel_reminder(rid)
+    return err(r["error"], 404) if "error" in r else r
 
 
 AUTO_BOOL = ("model_scout", "security_watch", "net_quality_on", "security_autopatch", "brief_on", "remind_events", "nudge_overdue", "desktop_notify", "mail_on", "mail_flag", "mail_find_tasks", "mail_digest", "mail_organize", "mail_organize_archive", "taint_guard", "agents_notify", "weekly_review_on", "dictation_on", "dictation_cleanup", "meeting_keep_audio", "ai_on", "ai_orb_on", "ai_speak", "ai_use_selection")
@@ -854,7 +868,6 @@ def automations_get():
 
 @router.post("/api/automations")
 def automations_set(body: dict):
-    cfg = config.load()
     for k, v in body.items():
         if k not in AUTO_KEYS:
             return err(f"Unknown setting: {k}")
@@ -868,10 +881,16 @@ def automations_set(body: dict):
             return err("glossary must be text up to 400 characters")
         if k in AUTO_INT and not (isinstance(v, int) and not isinstance(v, bool) and AUTO_INT[k][0] <= v <= AUTO_INT[k][1]):
             return err(f"{k} must be a number from {AUTO_INT[k][0]} to {AUTO_INT[k][1]}")
-        cfg[k] = v
-    if cfg["dictation_on"] and cfg["ai_on"] and set(cfg["dictation_hotkey"].split("+")) & set(cfg["ai_hotkey"].split("+")):
-        return err("Dictation and the AI hold-to-talk need different keys. Change one of them first.")
-    config.save(cfg)
+
+    def change(c):
+        c.update(body)
+        if c["dictation_on"] and c["ai_on"] and set(c["dictation_hotkey"].split("+")) & set(c["ai_hotkey"].split("+")):
+            raise ValueError("Dictation and the AI hold-to-talk need different keys. Change one of them first.")
+
+    try:
+        cfg = config.update(change)
+    except ValueError as e:
+        return err(str(e))
     return {"settings": {k: cfg[k] for k in AUTO_KEYS}}
 
 
@@ -930,7 +949,7 @@ def mail_labels():
     except gmail.MailLoginExpired as e:
         return err(str(e), 503)
     except Exception as e:
-        return err(f"{type(e).__name__}: {e}", 500)
+        return err(*errors.report("request", e))
 
 
 @router.post("/api/mail/labels")
@@ -966,11 +985,12 @@ def mail_organize_undo():
 @router.post("/api/mail/check")
 def mail_check():
     try:
-        return mailwatch.check()
+        r = mailwatch.check()
+        return err(r["error"], 503) if r.get("error") else r
     except gmail.MailLoginExpired as e:
         return err(str(e), 503)
     except Exception as e:
-        return err(f"{type(e).__name__}: {e}", 500)
+        return err(*errors.report("request", e))
 
 
 @router.post("/api/mail/handled")
@@ -986,7 +1006,7 @@ def mail_draft(r: DraftReq):
     except gmail.MailLoginExpired as e:
         return err(str(e), 503)
     except Exception as e:
-        return err(f"{type(e).__name__}: {e}", 500)
+        return err(*errors.report("request", e))
 
 
 @router.delete("/api/mail/accounts/{name}")
@@ -1015,13 +1035,14 @@ def proposal_approve(pid: int):
     try:
         r = proposals.approve(pid)
     except Exception as e:
-        return err(f"{type(e).__name__}: {e}", 500)
+        return err(*errors.report("request", e))
     return err(r["error"], 409) if "error" in r else r
 
 
 @router.post("/api/proposals/{pid}/dismiss")
 def proposal_dismiss(pid: int):
-    proposals.dismiss(pid)
+    if not proposals.dismiss(pid):
+        return err("This already started, so it can't be declined now.", 409)
     return {"ok": True}
 
 
@@ -1209,6 +1230,8 @@ def projects_delete(pid: int):
 
 @router.post("/api/projects/{pid}/milestones")
 def projects_ms_add(pid: int, m: MsNew):
+    if not m.title.strip():
+        return err("A milestone needs a title.")
     try:
         return {"id": projects.add_milestone(pid, m.title, m.due)}
     except ValueError as e:
@@ -1247,7 +1270,7 @@ def projects_plan(pid: int, r: PlanReq):
     except ValueError as e:
         return err(str(e), 404)
     except Exception as e:
-        return err(f"{type(e).__name__}: {e}", 500)
+        return err(*errors.report("request", e))
 
 
 @router.post("/api/projects/{pid}/open")

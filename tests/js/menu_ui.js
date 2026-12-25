@@ -37,13 +37,13 @@ async function main() {
   const where = (groups, k) => { const g = groups.find((x) => x.pages.includes(k)); return g ? g.label : null; };
   let m = J('menuGroups(NAV, ' + JSON.stringify(without('notes')) + ')');
   out.newPageHome = where(m, 'notes');
-  const gone = def.filter((g) => g.label !== 'Work');
+  const gone = def.filter((g) => g.label !== 'More');
   m = J('menuGroups(NAV, ' + JSON.stringify(gone) + ')');
   out.homeGone = [where(m, 'notes'), m[m.length - 1].pages.slice(-1)[0]];
   m = J('menuGroups(NAV, ' + JSON.stringify([{ label: 'A', pages: ['home', 'nope', 'home', 'old-page'] }, { label: '', pages: ['settings'] }]) + ')');
   out.dropped = [m[0].pages.includes('nope'), m[0].pages.includes('old-page'), m[0].pages.filter((x) => x === 'home').length];
   const moved = def.map((g) => ({ label: g.label, pages: g.pages.filter((x) => x !== 'brief') }));
-  moved.find((g) => g.label === 'Work').pages.push('brief');
+  moved.find((g) => g.label === 'System').pages.push('brief');
   m = J('menuGroups(NAV, ' + JSON.stringify(moved) + ')');
   out.tabMoved = [where(m, 'brief'), m.some((g) => g.pages.includes('paper'))];
   out.tabActive = T("TAB_GROUP['paper']");
@@ -61,12 +61,12 @@ async function main() {
   out.firstRows = rows(0);
   out.hasHandles = host.querySelectorAll('.mg-handle').length > 5;
   out.statusAria = host.querySelector('.mg-status').getAttribute('aria-live');
-  click('[data-f="p:inbox:up"]');
+  click('[data-f="p:today:up"]');
   out.afterUp = rows(0);
-  click('[data-f="p:inbox:down"]');
-  click('[data-f="p:inbox:down"]');
+  click('[data-f="p:today:down"]');
+  click('[data-f="p:today:down"]');
   out.afterDown = rows(0);
-  const sel = host.querySelector('[data-f="p:mail:to"]'); sel.value = '1'; sel.dispatchEvent(new w.Event('change'));
+  const sel = host.querySelector('[data-f="p:mail:to"]'); sel.value = '0'; sel.dispatchEvent(new w.Event('change'));
   out.afterMoveTo = [rows(0), rows(1)];
   click('[data-f="g:1:up"]');
   out.groupOrder = Array.from(host.querySelectorAll('.mg-title')).map((e) => e.value).slice(0, 2);
@@ -90,13 +90,17 @@ async function main() {
   out.payload = out.posts[out.posts.length - 1] && out.posts[out.posts.length - 1].body;
   out.menuLayoutNow = J('menuLayout').length;
   out.sidebar = Array.from(w.document.querySelectorAll('#nav .navhead')).map((e) => e.textContent.replace(/[▸▾]/g, '').trim());
-  let asked = 0; w.confirm = () => { asked++; return false; };
-  click('[data-f="g:' + emptyIdx + ':rm"]'); out.removeDeclined = host.querySelectorAll('.mg-card').length; out.asked = asked;
-  w.confirm = () => true;
-  click('[data-f="g:' + emptyIdx + ':rm"]'); out.removeAccepted = host.querySelectorAll('.mg-card').length;
+  let asked = 0;
+  const answer = async (label) => {
+    const b = Array.from(w.document.querySelectorAll('.modalbg button')).find((x) => x.textContent.trim() === label);
+    if (b) { asked++; b.click(); }
+    await sleep(20);
+  };
+  click('[data-f="g:' + emptyIdx + ':rm"]'); await answer('Cancel'); out.removeDeclined = host.querySelectorAll('.mg-card').length; out.asked = asked;
+  click('[data-f="g:' + emptyIdx + ':rm"]'); await answer('Yes'); out.removeAccepted = host.querySelectorAll('.mg-card').length;
   out.notesAfterRemove = where(J('menuGroups(NAV, ' + JSON.stringify(J('menuLayout')) + ')'), 'notes');
   out.posts.length = 0;
-  click('.mg-foot .btn.dim');
+  click('.mg-foot .btn.dim'); await answer('Yes');
   await sleep(50);
   out.reset = out.posts.map((p) => p.body);
   out.afterReset = host.querySelectorAll('.mg-card').length === def.length;

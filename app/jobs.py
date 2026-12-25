@@ -83,6 +83,10 @@ def _dictation_on(cfg):
     return bool(cfg.get("dictation_on", True))
 
 
+def voice_keys_on(cfg):
+    return bool(cfg.get("dictation_on", True) or cfg.get("ai_on", True))
+
+
 def _board_link_on(cfg):
     return bool(cfg.get("board_link_dir") or cfg.get("board_link_repo"))
 
@@ -115,6 +119,7 @@ MARKED = [
     ("net_quality", "Checks your internet quality", _cfg_on("net_quality_on"), 15 * 60),
     ("tokens", "Counts Claude token use", _cfg_on("token_report_on"), H),
     ("schedules", "Runs your scheduled prompts", _always, None),
+    ("workqueue", "Works through your job queue", _cfg_on("workqueue_on"), None),
     ("skill_sync", "Shares skills with helpers", _always, 20 * 60),
     ("board_link", "Syncs the agent board", _board_link_on, 10 * 60),
     ("corner", "Browses topics on its own", _corner_on, None),
@@ -305,6 +310,8 @@ def _unit_row(spec, data, now):
     if not p or p.get("LoadState") == "not-found":
         return _row(name, what, "off", result="not installed")
     state, enabled = p.get("ActiveState", ""), p.get("UnitFileState", "")
+    if unit == "assistant-dictation" and state != "active" and not voice_keys_on(config.load()):
+        return _row(name, what, "off", result="turned off")
     if kind == "service":
         since = _parse_ts(p.get("ActiveEnterTimestamp"))
         if state == "active":

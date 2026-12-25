@@ -463,6 +463,7 @@ def test_what_do_you_see_goes_through_his_camera_and_rosies_model(pod, monkeypat
     _opus_or_skip()
     import httpx
     import agent
+    import eyes
     sent = {}
     pic = types.SimpleNamespace(picture=lambda: b"\xff\xd8jpeg", held=False, close=lambda: None, ip="127.0.0.1")
     monkeypatch.setattr(vector_pod, "robot", lambda: pic)
@@ -471,6 +472,7 @@ def test_what_do_you_see_goes_through_his_camera_and_rosies_model(pod, monkeypat
         sent.update(url=url, body=json)
         return types.SimpleNamespace(json=lambda: {"message": {"content": "A **red mug** next to a keyboard 🙂."}})
     monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr(eyes, "sees", lambda m: True)
     pod.heard["text"] = "What do you see?"
     [r] = _ask(pod.ch)
     assert r.spoken_text == "A red mug next to a keyboard ." and sent["url"] == agent.OLLAMA

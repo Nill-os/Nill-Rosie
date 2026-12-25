@@ -1,11 +1,13 @@
 import hashlib
 import hmac
+import threading
 
 import pytest
 from fastapi.testclient import TestClient
 
 import actions
 import agent
+import config
 import phone
 import server
 
@@ -16,8 +18,7 @@ def client(tmp_path, monkeypatch):
     (tmp_path / "secrets" / "session_key").write_text("testkey-0123456789abcdef0123456789abcdef")
     monkeypatch.setattr(server, "SECRETS", tmp_path / "secrets")
     monkeypatch.setattr(server, "VOICE_CHAT", tmp_path / "voice_chat.json")
-    monkeypatch.setattr(server, "_voice_pending", [])
-    monkeypatch.setattr(server, "_voice_edit", {})
+    monkeypatch.setattr(server, "_voice_state", {}, raising=False)
     cookie = hmac.new(b"testkey-0123456789abcdef0123456789abcdef", b"assistant-ok", hashlib.sha256).hexdigest()
     c = TestClient(server.app)
     c.cookies.set("assistant_session", cookie)
@@ -53,6 +54,7 @@ def test_cancel_and_stale_yes(client, fake_phone, monkeypatch):
 
 
 def test_call_is_announced_with_a_cancel_window(client, fake_phone):
+    config.update(lambda c: c.update(call_confirm="announce"))
     r = say(client, "call Mom")
     assert r["reply"] == "Calling Mom." and r["auto"]["window_ms"] == 3000 and not fake_phone.did("call")
     assert client.post("/api/cancel", json={"token": r["auto"]["token"]}).json()["status"] == "cancelled"
@@ -98,3 +100,34 @@ def test_an_ephemeral_self_test_is_answered_but_never_saved(client, monkeypatch)
     monkeypatch.setattr(server, "_run_turn", lambda *a, **k: (_ for _ in ()).throw(AssertionError("a self-test must not create a chat turn")))
     r = client.post("/api/voice", json={"text": "what time is it", "ephemeral": True}).json()
     assert r["reply"].startswith("It's") and r["pending"] == [] and not saved
+
+
+def test_another_device_cannot_confirm_my_card(client, fake_phone, monkeypatch):
+    say(client, "text Mom saying I will be there at six")
+    monkeypatch.setattr(server, "_run_turn", lambda *a, **k: {"reply": "Hi.", "pending": []})
+    client.post("/api/voice", json={"text": "yes"}, headers={"user-agent": "another-device"})
+    assert not fake_phone.did("sms")
+    assert say(client, "yes")["reply"] == "Done."
+    assert len(fake_phone.did("sms")) == 1
+
+
+def test_a_slow_older_turn_cannot_replace_the_newer_card(client, fake_phone, monkeypatch):
+    real = server._run_turn
+    release, started = threading.Event(), threading.Event()
+
+    def turn(cid, text, **kw):
+        if text == "slow one":
+            started.set()
+            release.wait(10)
+            return {"reply": "late", "pending": [{"token": "stale", "summary": "stale"}]}
+        return real(cid, text, **kw)
+
+    monkeypatch.setattr(server, "_run_turn", turn)
+    old = threading.Thread(target=say, args=(client, "slow one"))
+    old.start()
+    assert started.wait(10)
+    say(client, "text Mom saying I will be there at six")
+    release.set()
+    old.join(10)
+    assert say(client, "yes")["reply"] == "Done."
+    assert len(fake_phone.did("sms")) == 1

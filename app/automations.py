@@ -11,6 +11,7 @@ import corner
 import gcal
 import gmail
 import inbox
+import llm_lease
 import mailwatch
 import meetings
 import plat
@@ -85,8 +86,41 @@ def job_overdue(now, cfg):
 _scratch_tried: dict = {}
 SCRATCH_RETRY_S = 3600
 
+OWN_MARK = "own mark"
+_slow: dict = {}
+_slow_failed: set = set()
+
+
+def _busy_slow(name):
+    return name in _slow and _slow[name].is_alive()
+
+
+def _in_background(name, fn):
+    if _busy_slow(name):
+        return OWN_MARK
+
+    def run():
+        try:
+            why = fn()
+        except gcal.LoginExpired:
+            why = "Google login expired"
+            _login_alert(dt.datetime.now(gcal.TZ))
+        except Exception as e:
+            why = state["last_error"] = f"job_{name}: {type(e).__name__}: {e}"
+        if why:
+            _slow_failed.add(name)
+            briefs.log(f"automation {why}")
+        else:
+            _slow_failed.discard(name)
+        jobs.mark(name, not why, why)
+    _slow[name] = threading.Thread(target=run, daemon=True, name=f"job-{name}")
+    _slow[name].start()
+    return OWN_MARK
+
 
 def job_scratch(now, cfg):
+    if _busy_slow("scratch"):
+        return OWN_MARK
     mode = cfg["scratch_mode"]
     if mode == "off" or not workflows.SCRATCH.exists():
         return
@@ -101,15 +135,21 @@ def job_scratch(now, cfg):
         st = workflows.SCRATCH.stat()
         sig = (st.st_mtime, st.st_size)
         if _scratch_tried.get("sig") == sig and time.time() - _scratch_tried.get("t", 0) < SCRATCH_RETRY_S:
-            return
+            return OWN_MARK if "scratch" in _slow_failed else None
         _scratch_tried.update(sig=sig, t=time.time())
-        out = workflows.sync()
-        failed = "sync_scratch FAILED" in out
-        inbox.add("sync", "Couldn't sort your scratch pad" if failed else "Scratch pad sorted for you", out[:500], "#/tasks",
-                  key=f"autosync:{now:%Y-%m-%d-%H%M}", now=now)
+
+        def run():
+            out = workflows.sync()
+            failed = "sync_scratch FAILED" in out
+            inbox.add("sync", "Couldn't sort your scratch pad" if failed else "Scratch pad sorted for you", out[:500], "#/tasks",
+                      key=f"autosync:{now:%Y-%m-%d-%H%M}")
+            return "Couldn't sort the scratch pad." if failed else None
+        return _in_background("scratch", run)
 
 
 def job_wrapup(now, cfg):
+    if _busy_slow("wrapup"):
+        return OWN_MARK
     mode = cfg["wrapup_mode"]
     if mode == "off" or now.time() < _hhmm(cfg["wrapup_time"]):
         return
@@ -122,8 +162,13 @@ def job_wrapup(now, cfg):
                   "#/home", key=f"wrap:{day}", now=now)
     elif mode == "auto" and _attempts.get("wrap:" + day, 0) < 2:
         _attempts["wrap:" + day] = _attempts.get("wrap:" + day, 0) + 1
-        out = workflows.wrap_up()
-        inbox.add("wrapup", "Your day was wrapped up automatically", out[-500:], "#/home", key=f"autowrap:{day}", now=now)
+
+        def run():
+            out = workflows.wrap_up()
+            inbox.add("wrapup", "Your day was wrapped up automatically", out[-500:], "#/home", key=f"autowrap:{day}")
+        return _in_background("wrapup", run)
+    elif mode == "auto" and "wrapup" in _slow_failed:
+        return OWN_MARK
 
 
 WAIT_RE = re.compile(r"(\ballow\b|\bapprove\b|\bpermission\b|\(y/n\)|\[y/n\]|yes/no|do you want to|proceed\?|continue\?|press enter|waiting for (your|user))", re.I)
@@ -163,6 +208,7 @@ def job_weekly_review(now, cfg):
 
 
 
+MAIL_ALERT_AFTER = 3
 _mail = {"t": 0.0}
 
 
@@ -175,8 +221,16 @@ def job_mail(now, cfg):
 
     def run():  # board #711 why-triage-own-thread
         try:
-            mailwatch.check(now)
-            jobs.mark("mail", True)
+            r = mailwatch.check(now) or {}
+            if r.get("error"):
+                jobs.mark("mail", False, r["error"])
+                briefs.log("automation job_mail: " + r["error"])
+                _mail["fails"] = _mail.get("fails", 0) + 1
+                if _mail["fails"] == MAIL_ALERT_AFTER:
+                    inbox.add("system", "Mail isn't being sorted", r["error"], "#/mail", key=f"mailmodel:{now.date().isoformat()}", now=now)
+            else:
+                _mail["fails"] = 0
+                jobs.mark("mail", True)
         except gmail.MailLoginExpired as e:
             jobs.mark("mail", False, e)
             inbox.add("system", "Gmail login expired", str(e), "#/mail", key=f"gmaillogin:{now.date().isoformat()}", now=now)
@@ -259,6 +313,11 @@ def corner_busy(now):
         return "A scheduled job is running."
     if _mail.get("running"):
         return "Checking mail."
+    if _busy_slow("scratch") or _busy_slow("wrapup"):
+        return "Sorting your notes."
+    import workqueue
+    if workqueue.running():
+        return "A queued job is running."
     cfg = config.load()
     day = now.date().isoformat()
     if cfg["brief_on"] and now.time() >= _hhmm(cfg["brief_time"]) and not briefs.for_day(day) and _attempts.get("brief:" + day, 0) < 3:
@@ -376,6 +435,11 @@ def job_schedules(now, cfg):
     schedules.job(now, cfg)
 
 
+def job_workqueue(now, cfg):
+    import workqueue
+    workqueue.job(now, cfg)
+
+
 _standing = {"seen": None}
 
 
@@ -394,10 +458,14 @@ def job_standing(now, cfg):
 JOBS.insert(JOBS.index(job_mail), job_schedules)
 JOBS.insert(JOBS.index(job_mail), job_standing)
 JOBS.insert(0, job_model)
+JOBS.insert(1, job_workqueue)
+
+
+MODEL_JOBS = {"brief", "paper", "mail", "schedules", "model_scout", "scratch", "wrapup"}
 
 
 def tick(now=None):
-    now = now or dt.datetime.now(gcal.TZ)
+    fixed, now = now, now or dt.datetime.now(gcal.TZ)
     cfg = config.load()
     state["tick_started"] = time.time()
     ok_names = []
@@ -405,9 +473,12 @@ def tick(now=None):
     try:
         for job in JOBS:
             name = job.__name__.removeprefix("job_")
+            if name in MODEL_JOBS and llm_lease.active():
+                continue
             try:
-                job(now, cfg)
-                ok_names.append(name)
+                now = fixed or dt.datetime.now(gcal.TZ)
+                if job(now, cfg) != OWN_MARK:
+                    ok_names.append(name)
             except gcal.LoginExpired:
                 login_ok = False
                 jobs.mark(name, False, "Google login expired")

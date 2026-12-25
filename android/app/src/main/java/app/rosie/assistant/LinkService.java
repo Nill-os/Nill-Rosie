@@ -22,7 +22,7 @@ public class LinkService extends Service {
         Notification n = new Notification.Builder(this, "link").setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle("Rosie is connected to your PC")
                 .setContentText("She can use this phone when you ask.").setContentIntent(open).setOngoing(true).build();
         startForeground(8, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-        if (thread == null) { link = new PhoneLink(this); thread = new Thread(link, "phonelink"); thread.start(); }
+        if (thread == null || !thread.isAlive()) { link = new PhoneLink(this); thread = new Thread(link, "phonelink"); thread.start(); }
         return START_STICKY;
     }
 

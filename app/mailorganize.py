@@ -49,9 +49,7 @@ def set_allowed(chosen: dict) -> dict:
     clean = {str(n): " ".join(str(h or "").split())[:120] for n, h in (chosen or {}).items() if n in real}
     if len(clean) > MAX_LABELS:
         raise ValueError(f"Pick at most {MAX_LABELS} labels.")
-    cfg = config.load()
-    cfg["mail_labels"] = clean
-    config.save(cfg)
+    config.update(lambda cfg: cfg.update(mail_labels=clean))
     return clean
 
 

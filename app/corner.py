@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import config
+import llm_lease
 import pchealth
 import testguard
 import util
@@ -93,63 +94,64 @@ def settings() -> dict:
 
 
 def save_settings(body: dict) -> dict:
-    cfg = config.load()
-    for k, v in body.items():
-        if k not in DEFAULTS:
-            raise ValueError(f"Unknown setting: {k}")
-        if k == "corner_nonstop_since":
-            raise ValueError("Use Start / Stop for nonstop browsing")
-        if k in ("corner_on", "corner_pictures", "corner_nonstop", "corner_nonstop_quiet", "corner_on_battery"):
-            if not isinstance(v, bool):
-                raise ValueError(f"{k} must be on or off")
-        elif k in ("corner_quiet_from", "corner_quiet_to"):
-            if not (isinstance(v, str) and TIME_RE.fullmatch(v)):
-                raise ValueError("Quiet hours must look like 05:00")
-        elif k in INT_LIMITS:
-            lo, hi = INT_LIMITS[k]
-            if not (isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi):
-                raise ValueError(f"{k} must be a number from {lo} to {hi}")
-        elif k == "corner_max_load":
-            if not (isinstance(v, (int, float)) and not isinstance(v, bool) and 0.1 <= v <= 4):
-                raise ValueError("corner_max_load must be from 0.1 to 4")
-        elif k == "corner_block_domains":
-            if not (isinstance(v, list) and len(v) <= 200 and all(isinstance(d, str) for d in v)):
-                raise ValueError("The block list must be a list of site names")
-            v = [d.strip().lower().lstrip(".") for d in v if d.strip()]
-            bad = [d for d in v if not DOMAIN_RE.fullmatch(d)]
-            if bad:
-                raise ValueError(f"Not a site name: {bad[0][:60]}")
-        elif k == "corner_block_sites":
-            if not (isinstance(v, list) and len(v) <= 300 and all(isinstance(d, str) for d in v)):
-                raise ValueError("Blocked sites must be a list of site names")
-            v = [d.strip().lower().removeprefix("https://").removeprefix("http://").strip("/ ") for d in v if d.strip()]
-            bad = [d for d in v if not SITE_RE.fullmatch(d)]
-            if bad:
-                raise ValueError(f"Not a site name or site/path: {bad[0][:60]}")
-            cfg["corner_block_domains"] = []
-        elif k == "corner_focus":
-            if not (isinstance(v, list) and len(v) <= 30 and all(isinstance(x, str) and 1 <= len(x.strip()) <= 600 for x in v)):
-                raise ValueError("Focus topics must be up to 30 lines of text")
-            v = [x.strip() for x in v]
-            for x in v:
-                topic, seeds = parse_focus(x)
-                if not topic or len(topic) > 60 or not re.fullmatch(r"[\w\s'&+.,:/-]+", topic):
-                    raise ValueError(f"Not a short topic: {x[:60]}")
-                if "|" in x and len(seeds) != len(x.split("|", 1)[1].split()):
-                    raise ValueError("Seed addresses must start with http:// or https://")
-        elif k == "corner_focus_share":
-            if not (isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 100):
-                raise ValueError("corner_focus_share must be a number from 0 to 100")
-        elif k == "corner_interests":
-            if not (isinstance(v, list) and 1 <= len(v) <= 20 and all(isinstance(x, str) and 1 <= len(x.strip()) <= 40 for x in v)):
-                raise ValueError("Interests must be 1 to 20 short topics")
-            v = [x.strip() for x in v]
-        cfg[k] = v
-    if body.get("corner_nonstop") is True and not cfg.get("corner_nonstop_since"):
-        cfg["corner_nonstop_since"] = _iso()
-    if not cfg.get("corner_on") or body.get("corner_nonstop") is False:
-        cfg["corner_nonstop"], cfg["corner_nonstop_since"] = False, ""
-    config.save(cfg)
+    def change(cfg):
+        for k, v in body.items():
+            if k not in DEFAULTS:
+                raise ValueError(f"Unknown setting: {k}")
+            if k == "corner_nonstop_since":
+                raise ValueError("Use Start / Stop for nonstop browsing")
+            if k in ("corner_on", "corner_pictures", "corner_nonstop", "corner_nonstop_quiet", "corner_on_battery"):
+                if not isinstance(v, bool):
+                    raise ValueError(f"{k} must be on or off")
+            elif k in ("corner_quiet_from", "corner_quiet_to"):
+                if not (isinstance(v, str) and TIME_RE.fullmatch(v)):
+                    raise ValueError("Quiet hours must look like 05:00")
+            elif k in INT_LIMITS:
+                lo, hi = INT_LIMITS[k]
+                if not (isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi):
+                    raise ValueError(f"{k} must be a number from {lo} to {hi}")
+            elif k == "corner_max_load":
+                if not (isinstance(v, (int, float)) and not isinstance(v, bool) and 0.1 <= v <= 4):
+                    raise ValueError("corner_max_load must be from 0.1 to 4")
+            elif k == "corner_block_domains":
+                if not (isinstance(v, list) and len(v) <= 200 and all(isinstance(d, str) for d in v)):
+                    raise ValueError("The block list must be a list of site names")
+                v = [d.strip().lower().lstrip(".") for d in v if d.strip()]
+                bad = [d for d in v if not DOMAIN_RE.fullmatch(d)]
+                if bad:
+                    raise ValueError(f"Not a site name: {bad[0][:60]}")
+            elif k == "corner_block_sites":
+                if not (isinstance(v, list) and len(v) <= 300 and all(isinstance(d, str) for d in v)):
+                    raise ValueError("Blocked sites must be a list of site names")
+                v = [d.strip().lower().removeprefix("https://").removeprefix("http://").strip("/ ") for d in v if d.strip()]
+                bad = [d for d in v if not SITE_RE.fullmatch(d)]
+                if bad:
+                    raise ValueError(f"Not a site name or site/path: {bad[0][:60]}")
+                cfg["corner_block_domains"] = []
+            elif k == "corner_focus":
+                if not (isinstance(v, list) and len(v) <= 30 and all(isinstance(x, str) and 1 <= len(x.strip()) <= 600 for x in v)):
+                    raise ValueError("Focus topics must be up to 30 lines of text")
+                v = [x.strip() for x in v]
+                for x in v:
+                    topic, seeds = parse_focus(x)
+                    if not topic or len(topic) > 60 or not re.fullmatch(r"[\w\s'&+.,:/-]+", topic):
+                        raise ValueError(f"Not a short topic: {x[:60]}")
+                    if "|" in x and len(seeds) != len(x.split("|", 1)[1].split()):
+                        raise ValueError("Seed addresses must start with http:// or https://")
+            elif k == "corner_focus_share":
+                if not (isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 100):
+                    raise ValueError("corner_focus_share must be a number from 0 to 100")
+            elif k == "corner_interests":
+                if not (isinstance(v, list) and 1 <= len(v) <= 20 and all(isinstance(x, str) and 1 <= len(x.strip()) <= 40 for x in v)):
+                    raise ValueError("Interests must be 1 to 20 short topics")
+                v = [x.strip() for x in v]
+            cfg[k] = v
+        if body.get("corner_nonstop") is True and not cfg.get("corner_nonstop_since"):
+            cfg["corner_nonstop_since"] = _iso()
+        if not cfg.get("corner_on") or body.get("corner_nonstop") is False:
+            cfg["corner_nonstop"], cfg["corner_nonstop_since"] = False, ""
+
+    cfg = config.update(change)
     if not cfg.get("corner_on"):
         stop("You turned browsing off.")
     elif body.get("corner_nonstop") is False and state.get("nonstop"):
@@ -158,12 +160,8 @@ def save_settings(body: dict) -> dict:
 
 
 def set_nonstop(on: bool) -> dict:
-    cfg = config.load()
-    if on:
-        cfg.update(corner_on=True, corner_nonstop=True, corner_nonstop_since=_iso())
-    else:
-        cfg.update(corner_nonstop=False, corner_nonstop_since="")
-    config.save(cfg)
+    new = {"corner_on": True, "corner_nonstop": True, "corner_nonstop_since": _iso()} if on else {"corner_nonstop": False, "corner_nonstop_since": ""}
+    config.update(lambda cfg: cfg.update(new))
     if not on:
         stop("You pressed Stop.")
     return settings()
@@ -322,8 +320,29 @@ def recent_searches(seconds: float) -> list[str]:
         return [r[0] for r in db.execute("SELECT title FROM trail WHERE kind='search' AND at >= ?", (since,))]
 
 
+TRAIL_KEEP_DAYS, PRUNE_BATCH, PRUNE_BATCHES = 180, 500, 40
+
+
+def prune_trail() -> int:
+    today = _now().date().isoformat()
+    if meta_get("trail_pruned") == today:
+        return 0
+    meta_set("trail_pruned", today)
+    old = _iso(_now() - dt.timedelta(days=TRAIL_KEEP_DAYS))
+    gone = 0
+    for _ in range(PRUNE_BATCHES):
+        with _db() as db:
+            n = db.execute("DELETE FROM trail WHERE id IN (SELECT id FROM trail WHERE at < ? AND NOT (kind='page' AND status='read') "
+                           "AND NOT (kind='search' AND status='searched') LIMIT ?)", (old, PRUNE_BATCH)).rowcount
+        gone += n
+        if n < PRUNE_BATCH:
+            break
+    return gone
+
+
 def _canon(url: str) -> str:
-    return str(url or "").split("#", 1)[0].rstrip("/").lower()
+    u = str(url or "").split("#", 1)[0].rstrip("/")
+    return re.sub(r"^([a-z][a-z0-9+.-]*://)([^/?#@]*@)?([^/?#]*)", lambda m: m[1].lower() + (m[2] or "") + m[3].lower(), u, flags=re.I)
 
 
 def _tokens(title: str) -> set:
@@ -651,6 +670,8 @@ def pause_reason(now: dt.datetime | None = None, s: dict | None = None) -> str |
         return f"Paused for the morning paper ({a}–{b})."
     if GPU_HOLD:
         return GPU_HOLD
+    if llm_lease.active():
+        return llm_lease.REASON
     if s["corner_nonstop_quiet"] and in_quiet_hours(now, s):
         return f"Quiet hours ({s['corner_quiet_from']}–{s['corner_quiet_to']})."
     if owner_recent(OWNER_GRACE_S):
@@ -751,6 +772,8 @@ def busy_reason(now: dt.datetime | None = None, s: dict | None = None, check_res
         return "Browsing is off."
     if GPU_HOLD:
         return GPU_HOLD
+    if llm_lease.active():
+        return llm_lease.REASON
     if in_quiet_hours(now, s):
         return f"Quiet hours ({s['corner_quiet_from']}–{s['corner_quiet_to']})."
     a, b = paper_window()

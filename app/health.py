@@ -107,6 +107,8 @@ def check_phone():
 
 
 def check_user_services():
+    import config
+    import jobs
     if not shutil.which("systemctl"):
         return [_row(label, "off", "not available on this system (Linux only)") for label in ("Voice keys (dictation / Copilot key)", "Octopus overlay")]
     import pc_tools
@@ -117,6 +119,9 @@ def check_user_services():
             st = subprocess.run(["systemctl", "--user", "is-active", unit], capture_output=True, text=True, env=env, timeout=5).stdout.strip()
         except Exception:
             st = "unknown"
+        if unit == "assistant-dictation" and st != "active" and not jobs.voice_keys_on(config.load()):
+            rows.append(_row(label, "off", "switched off in Settings"))
+            continue
         rows.append(_row(label, "ok" if st == "active" else "warn", st or "unknown (systemctl gave no answer)",
                          "~/assistant/dictation-service.sh restart" if st != "active" else ""))
     return rows

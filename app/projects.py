@@ -214,10 +214,12 @@ def apply_plan(plan: dict):
         raise ValueError("Project no longer exists.")
     n_m = n_t = 0
     for m in plan.get("milestones", []):
-        add_milestone(pid, m["title"], m.get("due", ""))
+        title, due = workflows.due_or_note(m["title"], m.get("due", ""))
+        add_milestone(pid, title, due if m.get("due") else "")
         n_m += 1
         for t in m.get("tasks", []):
-            task = tasks.add(t["title"], workflows.resolve_due(t.get("due", "")) if t.get("due") else None)
+            title, due = workflows.due_or_note(t["title"], t.get("due", ""))
+            task = tasks.add(title, due if t.get("due") else None)
             tasks.set_project(task["id"], pid)
             n_t += 1
     if plan.get("next_action") and not p["next_action"]:
