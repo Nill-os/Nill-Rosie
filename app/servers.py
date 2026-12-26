@@ -39,7 +39,10 @@ echo "MACHINE host $(hostname) running -"
 ss -ltnpH 2>/dev/null | awk '{print "PORT host", $4, $6}'
 if command -v pct >/dev/null; then
   pct list | awk 'NR>1 {print $1, $2}' | while read id st; do
-    ip=$(lxc-info -n "$id" -iH 2>/dev/null | grep -v ':' | grep -v '^127\.' | head -1)
+    all=$(lxc-info -n "$id" -iH 2>/dev/null | grep -v ':' | grep -v '^127\.')
+    ip=$(echo "$all" | grep -vE '^172\.(1[7-9]|2[0-9]|3[01])\.0\.1$|^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.' | head -1)
+    [ -n "$ip" ] || ip=$(echo "$all" | grep '^100\.' | head -1)
+    [ -n "$ip" ] || ip=$(echo "$all" | head -1)
     [ -n "$ip" ] || ip=$(pct config "$id" | grep -o 'ip=[0-9.]*' | head -1 | cut -d= -f2)
     echo "MACHINE $id $(pct config "$id" | sed -n 's/^hostname: //p') $st ${ip:--}"
     [ "$st" = running ] && pct exec "$id" -- ss -ltnpH 2>/dev/null </dev/null | awk -v m="$id" '{print "PORT", m, $4, $6}'
@@ -201,11 +204,16 @@ def _up(ip: str, port: int) -> float | None:
         return None
 
 
-def listing(now: float | None = None) -> dict:
-    d = load()
+def _refresh_if_old(d: dict, now: float | None = None):
     found = d.get("found_at")
     if security_watch._ssh_cmd() and not testguard.active() and (not found or (now or time.time()) - dt.datetime.fromisoformat(found).timestamp() > STALE_S):
         refresh()
+
+
+def listing(now: float | None = None) -> dict:
+    d = load()
+    found = d.get("found_at")
+    _refresh_if_old(d, now)
     machines = [dict(m, services=[dict(s) for s in m.get("services", [])]) for m in d["machines"]]
     for e in d["manual"]:
         machines.append({"id": e["id"], "name": e["name"], "kind": "added by you", "ip": e["address"], "running": True, "manual": True,
@@ -275,6 +283,7 @@ def rename(ip: str, port: int, label: str) -> dict:
 
 def tool(query: str = "") -> dict:
     d = load()
+    _refresh_if_old(d)
     q = query.strip().lower()
     rows = []
     for m in d["machines"]:

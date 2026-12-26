@@ -122,3 +122,12 @@ def test_the_tool_says_what_answers_now(home, monkeypatch):
     rows = servers.tool("photo server and Proxmox")["servers"]
     assert {r["service"]: r["answering"] for r in rows if r["service"] in ("Immich", "Proxmox")} == {"Immich": False, "Proxmox": True}
     assert len(rows) < len(servers.tool()["servers"]) and servers.tool()["answering_checked_at"]
+
+
+def test_asking_also_refreshes_an_old_list(home, monkeypatch):
+    called = []
+    monkeypatch.setattr(servers.testguard, "active", lambda: False)
+    monkeypatch.setattr(servers, "refresh", lambda: called.append(1))
+    monkeypatch.setattr(servers, "load", lambda: {"machines": [], "manual": [], "labels": {}, "found_at": "2026-11-23T09:33:58-08:00"})
+    servers.tool()
+    assert called

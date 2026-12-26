@@ -2,6 +2,13 @@ import subprocess
 
 import agent
 import open_windows
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def desktop(monkeypatch):
+    monkeypatch.setattr(open_windows.pc_tools, "gui_env", lambda: {"DISPLAY": ":7", "XAUTHORITY": "/x/auth"})
+
 
 ROOT = "_NET_CLIENT_LIST(WINDOW): window id # 0x1, 0x2, 0x3, 0x4\n_NET_ACTIVE_WINDOW(WINDOW): window id # 0x2\n"
 WINS = {
@@ -45,3 +52,16 @@ def test_titles_are_outside_text_and_looking_needs_no_yes():
     import a0_mcp
     assert agent.is_untrusted("open_windows", {})
     assert "open_windows" not in a0_mcp.RISKY
+
+
+def test_it_uses_the_desktop_settings_a_service_does_not_have(monkeypatch):
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("XAUTHORITY", raising=False)
+    seen = []
+
+    def run(args, **k):
+        seen.append((k["env"].get("DISPLAY"), k["env"].get("XAUTHORITY")))
+        return fake(args)
+    monkeypatch.setattr(open_windows.subprocess, "run", run)
+    assert open_windows.tool()["count"] == 2
+    assert set(seen) == {(":7", "/x/auth")}

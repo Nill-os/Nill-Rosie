@@ -1,12 +1,15 @@
+import os
 import re
 import subprocess
+
+import pc_tools
 
 SKIP = ("_NET_WM_WINDOW_TYPE_DESKTOP", "_NET_WM_WINDOW_TYPE_DOCK")
 MAX_WINDOWS = 60
 
 
-def _xprop(*args):
-    return subprocess.run(["xprop", *args], capture_output=True, text=True, errors="replace", timeout=5)
+def _xprop(env, *args):
+    return subprocess.run(["xprop", *args], capture_output=True, text=True, errors="replace", timeout=5, env=env)
 
 
 def _strings(line):
@@ -15,7 +18,8 @@ def _strings(line):
 
 def tool():
     try:
-        r = _xprop("-root", "_NET_CLIENT_LIST", "_NET_ACTIVE_WINDOW")
+        env = {**os.environ, **pc_tools.gui_env()}
+        r = _xprop(env, "-root", "_NET_CLIENT_LIST", "_NET_ACTIVE_WINDOW")
     except (OSError, subprocess.TimeoutExpired):
         return {"error": "The desktop did not answer, so the open windows are unknown."}
     lines = dict(x.split("(", 1) for x in r.stdout.splitlines() if "(" in x)
@@ -25,7 +29,7 @@ def tool():
     out = []
     for wid in re.findall(r"0x[0-9a-f]+", lines["_NET_CLIENT_LIST"])[:MAX_WINDOWS]:
         try:
-            p = _xprop("-id", wid, "_NET_WM_NAME", "WM_NAME", "WM_CLASS", "_NET_WM_WINDOW_TYPE", "_NET_WM_STATE")
+            p = _xprop(env, "-id", wid, "_NET_WM_NAME", "WM_NAME", "WM_CLASS", "_NET_WM_WINDOW_TYPE", "_NET_WM_STATE")
         except (OSError, subprocess.TimeoutExpired):
             continue
         if p.returncode or any(s in p.stdout for s in SKIP):

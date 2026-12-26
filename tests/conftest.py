@@ -66,7 +66,7 @@ ALWAYS += ("workqueue", "hosts")
 
 
 # board #830 owner-linux-only-tests
-LINUX_ONLY = ["test_agentdeck.py", "test_backup.py", "test_slots.py", "test_selfdev.py", "test_skill_sync.py", "test_a0_monitor.py",
+LINUX_ONLY = ["test_agentdeck.py", "test_servers_discover.py", "test_backup.py", "test_slots.py", "test_selfdev.py", "test_skill_sync.py", "test_a0_monitor.py",
               "test_audit_1020.py", "test_vector.py", "test_vector_pad.py", "test_vector_menu.py", "test_vector_life.py", "test_vector_talk.py", "test_terminals.py", "test_dictation.py", "test_overlay.py", "test_meetings.py",
               "test_power.py", "test_security_watch.py",
               "test_netretry.py", "test_unit_templates.py", "test_phone_install.py", "test_dictation_cookie.py", "test_gateway.py"]
